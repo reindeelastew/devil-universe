@@ -1,4 +1,4 @@
-import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+import * as THREE from "three";
 import { OrbitControls } from "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js";
 
 const view = document.querySelector("#universe-view");
@@ -46,10 +46,11 @@ const planet = new THREE.Mesh(
 );
 scene.add(planet);
 
+// Simulation x-y plane is mapped to Three.js x-z plane.
 const orbitPoints = [];
 for (let i = 0; i <= 256; i++) {
   const angle = (i / 256) * Math.PI * 2;
-  orbitPoints.push(new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0));
+  orbitPoints.push(new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)));
 }
 const orbit = new THREE.LineLoop(
   new THREE.BufferGeometry().setFromPoints(orbitPoints),
@@ -57,9 +58,9 @@ const orbit = new THREE.LineLoop(
 );
 scene.add(orbit);
 
+// GridHelper is already on the x-z plane, matching the rendered orbit.
 const grid = new THREE.GridHelper(5, 20, 0x26354e, 0x17243a);
-grid.rotation.x = Math.PI / 2;
-grid.position.z = -0.015;
+grid.position.y = -0.015;
 scene.add(grid);
 
 function resize() {
@@ -82,8 +83,6 @@ function renderState(data) {
   const planetData = data.bodies.find((body) => body.kind === "planet");
   if (planetData) {
     const { x, y, z } = planetData.position;
-    // Simulation coordinates use x-y as the orbital plane. Three.js uses
-    // y as vertical here, so map simulation y to the scene's z axis.
     planet.position.set(x, 0, y);
     coordX.textContent = formatCoordinate(x);
     coordY.textContent = formatCoordinate(y);

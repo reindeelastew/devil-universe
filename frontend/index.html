@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d18">
+  <title>DEVIL UNIVERSE — Prototype 0.1.0</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">COSMIC SIMULATION ENGINE</p>
+      <h1>DEVIL UNIVERSE</h1>
+    </div>
+    <div class="connection"><span id="connection-dot"></span><span id="connection-label">接続中…</span></div>
+  </header>
+
+  <main>
+    <section class="viewport-panel">
+      <div id="universe-view" aria-label="3D宇宙表示"></div>
+      <div class="view-label">HELIOCENTRIC DEMO <span>·</span> AU</div>
+      <div class="view-help">ドラッグ：視点回転 / ピンチ・ホイール：拡大縮小</div>
+    </section>
+
+    <aside class="control-panel">
+      <section>
+        <p class="eyebrow">SIMULATION CLOCK</p>
+        <div class="time-value" id="time-days">0.00 <small>days</small></div>
+        <p class="muted" id="step-count">ステップ数：0</p>
+        <div class="button-row">
+          <button id="advance-day" class="primary">+ 1日進める</button>
+          <button id="advance-year">+ 1年</button>
+        </div>
+        <button id="reset" class="secondary full">時間をリセット</button>
+      </section>
+
+      <section class="data-section">
+        <p class="eyebrow">SELECTED BODY</p>
+        <h2 id="body-name">Planet</h2>
+        <p class="muted">位置座標 <span class="unit">(AU)</span></p>
+        <dl class="coordinates">
+          <div><dt>X</dt><dd id="coord-x">—</dd></div>
+          <div><dt>Y</dt><dd id="coord-y">—</dd></div>
+          <div><dt>Z</dt><dd id="coord-z">—</dd></div>
+        </dl>
+      </section>
+
+      <section class="model-note">
+        <p class="eyebrow">ACTIVE MODEL</p>
+        <strong>円軌道デモ</strong>
+        <p id="model-description" class="muted">モデル情報を取得中…</p>
+        <span class="status-tag">近似モデル / v0.1.0</span>
+      </section>
+    </aside>
+  </main>
+
+  <footer>
+    <span>DEVIL UNIVERSE · FOUNDATION PROTOTYPE</span>
+    <span>物理モデル：初期実装（重力計算は未実装）</span>
+  </footer>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

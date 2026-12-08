@@ -1,0 +1,91 @@
+"""FastAPI application for the DEVIL UNIVERSE prototype."""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from backend.simulation.state import UniverseState
+
+ROOT = Path(__file__).resolve().parent.parent
+FRONTEND = ROOT / "frontend"
+
+app = FastAPI(title="DEVIL UNIVERSE", version="0.1.0")
+state = UniverseState()
+state_lock = asyncio.Lock()
+connections: set[WebSocket] = set()
+
+
+class AdvanceRequest(BaseModel):
+    seconds: float = Field(default=86_400.0, ge=0, le=31_557_600_000)
+
+
+async def broadcast_state() -> None:
+    payload = state.to_dict()
+    stale: list[WebSocket] = []
+    for socket in list(connections):
+        try:
+            await socket.send_json(payload)
+        except Exception:
+            stale.append(socket)
+    for socket in stale:
+        connections.discard(socket)
+
+
+@app.get("/api/health")
+async def health() -> dict:
+    return {"status": "ok", "project": "DEVIL UNIVERSE", "version": "0.1.0"}
+
+
+@app.get("/api/state")
+async def get_state() -> dict:
+    async with state_lock:
+        return state.to_dict()
+
+
+@app.post("/api/advance")
+async def advance(request: AdvanceRequest) -> dict:
+    async with state_lock:
+        try:
+            state.advance(request.seconds)
+            payload = state.to_dict()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await broadcast_state()
+    return payload
+
+
+@app.post("/api/reset")
+async def reset() -> dict:
+    async with state_lock:
+        state.reset()
+        payload = state.to_dict()
+    await broadcast_state()
+    return payload
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(socket: WebSocket) -> None:
+    await socket.accept()
+    connections.add(socket)
+    try:
+        async with state_lock:
+            await socket.send_json(state.to_dict())
+        while True:
+            # The client does not need to send commands yet. Keep the connection
+            # alive; state changes are pushed after API actions.
+            await socket.receive_text()
+    except WebSocketDisconnect:
+        connections.discard(socket)
+
+
+@app.get("/")
+async def index():
+    return FileResponse(FRONTEND / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=FRONTEND), name="static")

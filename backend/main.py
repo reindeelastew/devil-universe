@@ -14,7 +14,7 @@ from backend.simulation.state import UniverseState
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
 
-app = FastAPI(title="DEVIL UNIVERSE", version="0.1.0")
+app = FastAPI(title="DEVIL UNIVERSE", version="0.3.0")
 state = UniverseState()
 state_lock = asyncio.Lock()
 connections: set[WebSocket] = set()
@@ -22,6 +22,16 @@ connections: set[WebSocket] = set()
 
 class AdvanceRequest(BaseModel):
     seconds: float = Field(default=86_400.0, ge=0, le=31_557_600_000)
+
+
+class AddBodyRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    mass: float = Field(gt=0)
+    position: list[float]
+    velocity: list[float]
+    kind: str = Field(default="planet", min_length=1, max_length=30)
+    radius: float = Field(default=0.04, ge=0)
+    body_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 async def broadcast_state() -> None:
@@ -38,7 +48,7 @@ async def broadcast_state() -> None:
 
 @app.get("/api/health")
 async def health() -> dict:
-    return {"status": "ok", "project": "DEVIL UNIVERSE", "version": "0.1.0"}
+    return {"status": "ok", "project": "DEVIL UNIVERSE", "version": "0.3.0"}
 
 
 @app.get("/api/state")
@@ -52,6 +62,26 @@ async def advance(request: AdvanceRequest) -> dict:
     async with state_lock:
         try:
             state.advance(request.seconds)
+            payload = state.to_dict()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await broadcast_state()
+    return payload
+
+
+@app.post("/api/bodies")
+async def add_body(request: AddBodyRequest) -> dict:
+    async with state_lock:
+        try:
+            state.add_body(
+                name=request.name,
+                mass=request.mass,
+                position=request.position,
+                velocity=request.velocity,
+                kind=request.kind,
+                radius=request.radius,
+                body_id=request.body_id,
+            )
             payload = state.to_dict()
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -76,8 +106,6 @@ async def websocket_endpoint(socket: WebSocket) -> None:
         async with state_lock:
             await socket.send_json(state.to_dict())
         while True:
-            # The client does not need to send commands yet. Keep the connection
-            # alive; state changes are pushed after API actions.
             await socket.receive_text()
     except WebSocketDisconnect:
         connections.discard(socket)

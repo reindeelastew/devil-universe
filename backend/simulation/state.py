@@ -1,7 +1,7 @@
 """Deterministic Newtonian N-body model for the DEVIL UNIVERSE prototype.
 
 Units: distance = AU, mass = solar mass, time = Julian year.
-The integrator is velocity-Verlet with a fixed maximum step of one day.
+The integrator is velocity-Verlet with a fixed maximum step of a quarter day.
 This is a small-system educational prototype, not a cosmological solver.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ SOFTENING_AU = 1.0e-6
 
 @dataclass
 class Body:
-    """One gravitating body in the simulation's heliocentric coordinate frame."""
+    """One gravitating body in the simulation's barycentric coordinate frame."""
 
     id: str
     name: str

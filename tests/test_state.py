@@ -1,28 +1,32 @@
 import math
 
+import pytest
+
 from backend.simulation.state import (
-    DAYS_PER_YEAR,
     SECONDS_PER_YEAR,
     UniverseState,
 )
 
 
-def test_initial_state_has_star_and_planet():
+def test_default_state_contains_three_mutually_gravitating_bodies():
     state = UniverseState()
     data = state.to_dict()
     assert data["time_seconds"] == 0
-    assert [body["kind"] for body in data["bodies"]] == ["star", "planet"]
-    assert abs(data["bodies"][1]["position"]["x"] - 1.0) < 1e-8
-    assert data["model"]["name"] == "newtonian_nbody_demo"
+    assert len(data["bodies"]) == 3
+    assert data["diagnostics"]["body_count"] == 3
+    assert data["model"]["name"] == "newtonian_nbody"
 
 
-def test_planet_moves_under_mutual_gravity():
+def test_all_bodies_move_under_mutual_gravity():
     state = UniverseState()
-    initial_y = state.to_dict()["bodies"][1]["position"]["y"]
+    initial = [body["position"] for body in state.to_dict()["bodies"]]
     state.advance(30 * 86_400.0)
-    position = state.to_dict()["bodies"][1]["position"]
-    assert position["y"] > initial_y
-    assert abs(position["x"] - 1.0) > 1e-4
+    current = state.to_dict()["bodies"]
+    assert any(
+        abs(current[i]["position"][axis] - initial[i][axis]) > 1e-8
+        for i in range(len(current))
+        for axis in ("x", "y", "z")
+    )
 
 
 def test_energy_error_stays_small_over_ten_years():
@@ -33,12 +37,47 @@ def test_energy_error_stays_small_over_ten_years():
     assert diagnostics["relative_energy_error"] < 1e-5
 
 
-def test_reset_restores_initial_conditions():
+def test_total_momentum_is_nearly_conserved():
     state = UniverseState()
+    initial = state.total_momentum()
+    state.advance(5 * SECONDS_PER_YEAR)
+    final = state.total_momentum()
+    assert max(abs(final[i] - initial[i]) for i in range(3)) < 1e-10
+
+
+def test_add_body_changes_body_count_and_starts_new_energy_baseline():
+    state = UniverseState()
+    state.advance(1000)
+    added = state.add_body(
+        "Test moon",
+        1.0e-8,
+        [1.01, 0.0, 0.0],
+        [0.0, 6.0, 0.0],
+        body_id="moon-1",
+        kind="moon",
+    )
+    data = state.to_dict()
+    assert added.id == "moon-1"
+    assert len(data["bodies"]) == 4
+    assert data["diagnostics"]["relative_energy_error"] == 0.0
+
+
+def test_reset_restores_initial_conditions_including_added_bodies():
+    state = UniverseState()
+    state.add_body("Test moon", 1.0e-8, [1.01, 0, 0], [0, 6, 0], body_id="moon-1")
     state.advance(1234)
     state.reset()
     data = state.to_dict()
     assert state.time_seconds == 0
     assert state.step_count == 0
-    assert abs(data["bodies"][1]["position"]["x"] - 1.0) < 1e-8
-    assert abs(data["bodies"][1]["position"]["y"]) < 1e-8
+    assert len(data["bodies"]) == 4
+    moon = next(body for body in data["bodies"] if body["id"] == "moon-1")
+    assert abs(moon["position"]["x"] - 1.01) < 1e-12
+
+
+def test_rejects_invalid_body_and_duplicate_id():
+    state = UniverseState()
+    with pytest.raises(ValueError):
+        state.add_body("Bad", -1, [0, 0, 0], [0, 0, 0])
+    with pytest.raises(ValueError):
+        state.add_body("Duplicate", 1, [0, 0, 0], [0, 0, 0], body_id="star-1")

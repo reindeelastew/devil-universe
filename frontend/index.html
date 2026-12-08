@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#080d18">
-  <title>DEVIL UNIVERSE — Prototype 0.2.0</title>
+  <title>DEVIL UNIVERSE — N-body Prototype 0.3.0</title>
   <link rel="stylesheet" href="/static/css/style.css">
   <script type="importmap">
     {
@@ -25,8 +25,8 @@
 
   <main>
     <section class="viewport-panel">
-      <div id="universe-view" aria-label="3D宇宙表示"></div>
-      <div class="view-label">NEWTONIAN N-BODY DEMO <span>·</span> AU</div>
+      <div id="universe-view" aria-label="3D N体宇宙表示"></div>
+      <div class="view-label">NEWTONIAN N-BODY ENGINE <span>·</span> AU</div>
       <div class="view-help">ドラッグ：視点回転 / ピンチ・ホイール：拡大縮小</div>
     </section>
 
@@ -39,12 +39,13 @@
           <button id="advance-day" class="primary">+ 1日進める</button>
           <button id="advance-year">+ 1年</button>
         </div>
-        <button id="reset" class="secondary full">時間をリセット</button>
+        <button id="reset" class="secondary full">初期状態に戻す</button>
       </section>
 
       <section class="data-section">
         <p class="eyebrow">SELECTED BODY</p>
         <h2 id="body-name">Planet</h2>
+        <p class="muted" id="body-summary">天体数：—</p>
         <p class="muted">位置座標 <span class="unit">(AU)</span></p>
         <dl class="coordinates">
           <div><dt>X</dt><dd id="coord-x">—</dd></div>
@@ -53,18 +54,43 @@
         </dl>
       </section>
 
+      <section class="add-section">
+        <p class="eyebrow">ADD A BODY</p>
+        <form id="add-body-form">
+          <label>名前<input name="name" value="New planet" maxlength="80" required></label>
+          <div class="form-grid">
+            <label>質量 (太陽質量)<input name="mass" type="number" min="0.0000000001" step="any" value="0.000003" required></label>
+            <label>種類<select name="kind"><option value="planet">惑星</option><option value="moon">衛星</option><option value="star">恒星</option></select></label>
+            <label>半径 (AU)<input name="radius" type="number" min="0" step="any" value="0.04" required></label>
+          </div>
+          <p class="muted form-caption">初期位置 (AU)</p>
+          <div class="form-grid three">
+            <label>X<input name="x" type="number" step="any" value="2" required></label>
+            <label>Y<input name="y" type="number" step="any" value="0" required></label>
+            <label>Z<input name="z" type="number" step="any" value="0" required></label>
+          </div>
+          <p class="muted form-caption">初期速度 (AU/年)</p>
+          <div class="form-grid three">
+            <label>Vx<input name="vx" type="number" step="any" value="0" required></label>
+            <label>Vy<input name="vy" type="number" step="any" value="4.44" required></label>
+            <label>Vz<input name="vz" type="number" step="any" value="0" required></label>
+          </div>
+          <button class="primary full" type="submit">天体を追加</button>
+        </form>
+      </section>
+
       <section class="model-note">
         <p class="eyebrow">ACTIVE MODEL</p>
-        <strong>ニュートン重力 N体デモ</strong>
+        <strong>ニュートン重力 N体エンジン</strong>
         <p id="model-description" class="muted">モデル情報を取得中…</p>
-        <span class="status-tag">物理モデル試作 / v0.2.0</span>
+        <span class="status-tag">物理モデル試作 / v0.3.0</span>
       </section>
     </aside>
   </main>
 
   <footer>
-    <span>DEVIL UNIVERSE · FOUNDATION PROTOTYPE</span>
-    <span>物理モデル：ニュートン重力・速度ベルレ法（2天体デモ）</span>
+    <span>DEVIL UNIVERSE · N-BODY PROTOTYPE</span>
+    <span>全天体間の相互重力・速度ベルレ法・保存量診断</span>
   </footer>
 
   <script type="module" src="/static/js/app.js"></script>

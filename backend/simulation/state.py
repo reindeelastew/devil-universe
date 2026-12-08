@@ -10,6 +10,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 import math
 
+from .resolution import ResolutionManager
+
 SECONDS_PER_DAY = 86_400.0
 DAYS_PER_YEAR = 365.25
 SECONDS_PER_YEAR = SECONDS_PER_DAY * DAYS_PER_YEAR
@@ -47,6 +49,7 @@ class UniverseState:
         self._validate_all_bodies()
         self._initial_energy = self.total_energy()
         self._initial_bodies = deepcopy(self.bodies)
+        self.resolution = ResolutionManager([body.id for body in self.bodies])
 
     def _initialize_demo_system(self) -> None:
         """Create a compact Sun-Earth-Jupiter-like three-body demonstration."""
@@ -127,10 +130,15 @@ class UniverseState:
         if any(existing.id == body.id for existing in self.bodies):
             raise ValueError(f"duplicate body id: {body.id}")
         self.bodies.append(body)
+        self.resolution.register(body.id)
         # A topology change starts a new energy-diagnostic baseline.
         self._initial_energy = self.total_energy()
         self._initial_bodies = deepcopy(self.bodies)
         return body
+
+    def set_resolution(self, body_id, level, *, reason):
+        self.resolution.set_level(body_id, level, reason)
+        return self.resolution.to_dict(body_id)
 
     def _accelerations(self) -> list[list[float]]:
         accelerations = [[0.0, 0.0, 0.0] for _ in self.bodies]
@@ -247,6 +255,7 @@ class UniverseState:
                     "id": body.id,
                     "name": body.name,
                     "kind": body.kind,
+                    "resolution": self.resolution.to_dict(body.id),
                     "mass_solar": body.mass,
                     "radius": body.radius,
                     "position": {"x": body.position[0], "y": body.position[1], "z": body.position[2]},

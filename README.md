@@ -145,5 +145,70 @@ DEVIL UNIVERSE は、宇宙の初期条件と物理法則を与えることで�
 
 ---
 
-> **現在の状態：構想・設計段階。**  
+## 8. Phase 1 — 基礎プロトタイプ
+
+最初の実装では、Pythonバックエンドとブラウザの3D表示を接続し、時間・座標・状態を一元管理する最小構成を用意します。
+
+### ディレクトリ構成
+
+```text
+devil-universe/
+├── backend/
+│   ├── main.py                 # FastAPI・HTTP API・WebSocket
+│   └── simulation/
+│       └── state.py            # 時間と宇宙状態の管理
+├── frontend/
+│   ├── index.html              # 画面構造
+│   ├── css/style.css           # 表示スタイル
+│   └── js/app.js               # Three.js描画・API通信
+├── tests/
+│   └── test_state.py           # 状態管理のテスト
+├── requirements.txt
+└── .gitignore
+```
+
+### ローカルでの起動
+
+Python 3.10以降を用意し、リポジトリのルートで次を実行します。
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+# Windowsの場合: .venv\\Scripts\\activate
+pip install -r requirements.txt
+uvicorn backend.main:app --reload
+```
+
+ブラウザで `http://127.0.0.1:8000` を開きます。Three.jsはCDNから読み込むため、表示時にはインターネット接続が必要です。
+
+### 初期API
+
+| Method | Endpoint | 役割 |
+|---|---|---|
+| GET | `/api/health` | サーバー稼働確認 |
+| GET | `/api/state` | 現在の宇宙状態を取得 |
+| POST | `/api/advance` | 指定秒数だけ時間を進める |
+| POST | `/api/reset` | シミュレーション時計を初期化 |
+| WebSocket | `/ws` | 状態更新を画面へ通知 |
+
+### 現在のデモモデルと制約
+
+- 原点に恒星を1つ、半径1 AUの円軌道上に惑星を1つ配置します。
+- 1周を365.25日とする固定円軌道です。
+- 座標系はAUを単位とする右手系で、シミュレーション上の軌道面はx-y平面です。
+- 時刻を進めると、決定論的に惑星の位置を再計算します。
+- **これは通信・時間・座標・描画を検証するための仮モデルであり、重力やN体相互作用を解いているわけではありません。**
+
+### テスト
+
+```bash
+pip install pytest
+python -m pytest
+```
+
+この土台が安定したら、固定円軌道を重力計算モジュールへ置き換えます。
+
+---
+
+> **現在の状態：Phase 1の初期プロトタイプを実装。**  
 > 実装済みの機能、検証済みの物理モデル、今後の仮説・計画は、開発の進行に合わせて明確に区別して記録します。

@@ -13,7 +13,7 @@ SECONDS_PER_DAY = 86_400.0
 DAYS_PER_YEAR = 365.25
 SECONDS_PER_YEAR = SECONDS_PER_DAY * DAYS_PER_YEAR
 GRAVITATIONAL_CONSTANT = 4.0 * math.pi**2  # AU^3 / (solar_mass * year^2)
-MAX_STEP_YEARS = 1.0 / DAYS_PER_YEAR
+MAX_STEP_YEARS = 0.25 / DAYS_PER_YEAR
 SOFTENING_AU = 1.0e-6
 
 
@@ -214,7 +214,7 @@ class UniverseState:
                 "initial_energy": self._initial_energy,
                 "relative_energy_error": relative_energy_error,
                 "integrator": "velocity_verlet",
-                "maximum_timestep_days": 1.0,
+                "maximum_timestep_days": 0.25,
             },
             "model": {
                 "name": "newtonian_nbody_demo",

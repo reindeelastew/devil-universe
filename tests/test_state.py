@@ -81,3 +81,32 @@ def test_rejects_invalid_body_and_duplicate_id():
         state.add_body("Bad", -1, [0, 0, 0], [0, 0, 0])
     with pytest.raises(ValueError):
         state.add_body("Duplicate", 1, [0, 0, 0], [0, 0, 0], body_id="star-1")
+
+
+
+def test_bodies_start_with_macro_resolution():
+    state = UniverseState()
+    assert all(
+        body["resolution"]["level"] == "macro"
+        for body in state.to_dict()["bodies"]
+    )
+
+
+def test_resolution_can_be_promoted_without_changing_gravity_state():
+    state = UniverseState()
+    energy_before = state.total_energy()
+    result = state.set_resolution(
+        "planet-1", "regional", reason="climate study"
+    )
+    assert result["level"] == "regional"
+    assert result["physics_backend"] == "not_yet_implemented"
+    assert state.resolution.to_dict("star-1")["level"] == "macro"
+    assert state.total_energy() == energy_before
+
+
+def test_added_body_gets_default_macro_resolution():
+    state = UniverseState()
+    state.add_body(
+        "Test moon", 1e-8, [1.01, 0, 0], [0, 6, 0], body_id="moon-1"
+    )
+    assert state.to_dict()["bodies"][-1]["resolution"]["level"] == "macro"

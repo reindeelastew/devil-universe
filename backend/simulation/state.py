@@ -1,11 +1,12 @@
-"""Deterministic Newtonian N-body model for the DEVIL UNIVERSE prototype.
+"""Deterministic Newtonian N-body model for DEVIL UNIVERSE.
 
 Units: distance = AU, mass = solar mass, time = Julian year.
-The integrator is velocity-Verlet with a fixed maximum step of a quarter day.
-This is a small-system educational prototype, not a cosmological solver.
+The integrator is velocity-Verlet with a maximum step of a quarter day.
+This is a Newtonian point-mass prototype, not a cosmological solver.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 import math
 
@@ -19,7 +20,7 @@ SOFTENING_AU = 1.0e-6
 
 @dataclass
 class Body:
-    """One gravitating body in the simulation's barycentric coordinate frame."""
+    """One gravitating body in a right-handed Cartesian coordinate frame."""
 
     id: str
     name: str
@@ -38,72 +39,120 @@ class UniverseState:
     step_count: int = 0
     bodies: list[Body] = field(default_factory=list)
     _initial_energy: float = field(init=False, repr=False)
+    _initial_bodies: list[Body] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         if not self.bodies:
-            self._initialize_solar_system_demo()
+            self._initialize_demo_system()
+        self._validate_all_bodies()
         self._initial_energy = self.total_energy()
+        self._initial_bodies = deepcopy(self.bodies)
 
-    def _initialize_solar_system_demo(self) -> None:
+    def _initialize_demo_system(self) -> None:
+        """Create a compact Sun-Earth-Jupiter-like three-body demonstration."""
         star_mass = 1.0
-        planet_mass = 3.003e-6
-        separation = 1.0
-        total_mass = star_mass + planet_mass
-        relative_speed = math.sqrt(
-            GRAVITATIONAL_CONSTANT * total_mass / separation
-        )
-
-        # Barycentric initial conditions: total momentum is approximately zero.
-        star_x = -planet_mass / total_mass * separation
-        planet_x = star_mass / total_mass * separation
-        star_vy = -planet_mass / total_mass * relative_speed
-        planet_vy = star_mass / total_mass * relative_speed
-
-        self.bodies = [
-            Body(
-                id="star-1", name="Star", kind="star",
-                mass=star_mass, radius=0.12,
-                position=[star_x, 0.0, 0.0],
-                velocity=[0.0, star_vy, 0.0],
-            ),
-            Body(
-                id="planet-1", name="Planet", kind="planet",
-                mass=planet_mass, radius=0.045,
-                position=[planet_x, 0.0, 0.0],
-                velocity=[0.0, planet_vy, 0.0],
-            ),
+        earth_mass = 3.003e-6
+        jupiter_mass = 9.545e-4
+        raw = [
+            Body("star-1", "Star", "star", star_mass, 0.12,
+                 [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+            Body("planet-1", "Earth-like planet", "planet", earth_mass, 0.045,
+                 [1.0, 0.0, 0.0],
+                 [0.0, math.sqrt(GRAVITATIONAL_CONSTANT * star_mass / 1.0), 0.0]),
+            Body("planet-2", "Jupiter-like planet", "planet", jupiter_mass, 0.08,
+                 [5.2, 0.0, 0.0],
+                 [0.0, math.sqrt(GRAVITATIONAL_CONSTANT * star_mass / 5.2), 0.0]),
         ]
+
+        total_mass = sum(body.mass for body in raw)
+        center = [
+            sum(body.mass * body.position[axis] for body in raw) / total_mass
+            for axis in range(3)
+        ]
+        center_velocity = [
+            sum(body.mass * body.velocity[axis] for body in raw) / total_mass
+            for axis in range(3)
+        ]
+        for body in raw:
+            body.position = [body.position[i] - center[i] for i in range(3)]
+            body.velocity = [body.velocity[i] - center_velocity[i] for i in range(3)]
+        self.bodies = raw
+
+    @staticmethod
+    def _validate_vector(vector: list[float], label: str) -> None:
+        if len(vector) != 3 or not all(math.isfinite(float(v)) for v in vector):
+            raise ValueError(f"{label} must contain exactly three finite numbers")
+
+    def _validate_body(self, body: Body) -> None:
+        if not body.id or not body.name or not body.kind:
+            raise ValueError("body id, name, and kind must be non-empty")
+        if not math.isfinite(body.mass) or body.mass <= 0:
+            raise ValueError("body mass must be a finite number greater than zero")
+        if not math.isfinite(body.radius) or body.radius < 0:
+            raise ValueError("body radius must be a finite number greater than or equal to zero")
+        self._validate_vector(body.position, "position")
+        self._validate_vector(body.velocity, "velocity")
+
+    def _validate_all_bodies(self) -> None:
+        ids: set[str] = set()
+        for body in self.bodies:
+            self._validate_body(body)
+            if body.id in ids:
+                raise ValueError(f"duplicate body id: {body.id}")
+            ids.add(body.id)
+
+    def add_body(
+        self,
+        name: str,
+        mass: float,
+        position: list[float],
+        velocity: list[float],
+        *,
+        kind: str = "planet",
+        radius: float = 0.04,
+        body_id: str | None = None,
+    ) -> Body:
+        """Add a body; coordinates and velocity are in the current frame."""
+        next_id = body_id or f"body-{len(self.bodies) + 1}"
+        body = Body(
+            id=next_id,
+            name=name,
+            kind=kind,
+            mass=float(mass),
+            radius=float(radius),
+            position=[float(v) for v in position],
+            velocity=[float(v) for v in velocity],
+        )
+        self._validate_body(body)
+        if any(existing.id == body.id for existing in self.bodies):
+            raise ValueError(f"duplicate body id: {body.id}")
+        self.bodies.append(body)
+        # A topology change starts a new energy-diagnostic baseline.
+        self._initial_energy = self.total_energy()
+        self._initial_bodies = deepcopy(self.bodies)
+        return body
 
     def _accelerations(self) -> list[list[float]]:
         accelerations = [[0.0, 0.0, 0.0] for _ in self.bodies]
         softening_squared = SOFTENING_AU**2
 
+        # Each pair is evaluated once; Newton's third law updates both bodies.
         for i in range(len(self.bodies)):
             for j in range(i + 1, len(self.bodies)):
                 first = self.bodies[i]
                 second = self.bodies[j]
-                delta = [
-                    second.position[k] - first.position[k]
-                    for k in range(3)
-                ]
-                distance_squared = (
-                    sum(component * component for component in delta)
-                    + softening_squared
-                )
+                delta = [second.position[k] - first.position[k] for k in range(3)]
+                distance_squared = sum(v * v for v in delta) + softening_squared
                 inverse_distance_cubed = distance_squared ** -1.5
                 scale_i = GRAVITATIONAL_CONSTANT * second.mass * inverse_distance_cubed
                 scale_j = GRAVITATIONAL_CONSTANT * first.mass * inverse_distance_cubed
-
                 for axis in range(3):
                     accelerations[i][axis] += delta[axis] * scale_i
                     accelerations[j][axis] -= delta[axis] * scale_j
-
         return accelerations
 
     def _integrate_step(self, dt_years: float) -> None:
         old_accelerations = self._accelerations()
-
-        # Position update using the current velocity and acceleration.
         for index, body in enumerate(self.bodies):
             for axis in range(3):
                 body.position[axis] += (
@@ -112,16 +161,12 @@ class UniverseState:
                 )
 
         new_accelerations = self._accelerations()
-
-        # Complete the velocity update with the average acceleration.
         for index, body in enumerate(self.bodies):
             for axis in range(3):
                 body.velocity[axis] += (
-                    0.5
-                    * (old_accelerations[index][axis] + new_accelerations[index][axis])
+                    0.5 * (old_accelerations[index][axis] + new_accelerations[index][axis])
                     * dt_years
                 )
-
         self.step_count += 1
 
     def advance(self, seconds: float) -> None:
@@ -135,14 +180,12 @@ class UniverseState:
             dt = min(remaining_years, MAX_STEP_YEARS)
             self._integrate_step(dt)
             remaining_years -= dt
-
         self.time_seconds += seconds
 
     def reset(self) -> None:
         self.time_seconds = 0.0
         self.step_count = 0
-        self.bodies = []
-        self._initialize_solar_system_demo()
+        self.bodies = deepcopy(self._initial_bodies)
         self._initial_energy = self.total_energy()
 
     def total_energy(self) -> float:
@@ -151,41 +194,51 @@ class UniverseState:
         for body in self.bodies:
             speed_squared = sum(component**2 for component in body.velocity)
             kinetic += 0.5 * body.mass * speed_squared
-
         for i in range(len(self.bodies)):
             for j in range(i + 1, len(self.bodies)):
-                first = self.bodies[i]
-                second = self.bodies[j]
-                distance_squared = (
-                    sum(
-                        (first.position[k] - second.position[k]) ** 2
-                        for k in range(3)
-                    )
-                    + SOFTENING_AU**2
-                )
+                first, second = self.bodies[i], self.bodies[j]
+                distance_squared = sum(
+                    (first.position[k] - second.position[k]) ** 2 for k in range(3)
+                ) + SOFTENING_AU**2
                 potential -= (
-                    GRAVITATIONAL_CONSTANT
-                    * first.mass
-                    * second.mass
+                    GRAVITATIONAL_CONSTANT * first.mass * second.mass
                     / math.sqrt(distance_squared)
                 )
-
         return kinetic + potential
+
+    def total_momentum(self) -> list[float]:
+        return [
+            sum(body.mass * body.velocity[axis] for body in self.bodies)
+            for axis in range(3)
+        ]
+
+    def total_angular_momentum(self) -> list[float]:
+        result = [0.0, 0.0, 0.0]
+        for body in self.bodies:
+            x, y, z = body.position
+            vx, vy, vz = body.velocity
+            result[0] += body.mass * (y * vz - z * vy)
+            result[1] += body.mass * (z * vx - x * vz)
+            result[2] += body.mass * (x * vy - y * vx)
+        return result
+
+    @staticmethod
+    def _vector_magnitude(vector: list[float]) -> float:
+        return math.sqrt(sum(component * component for component in vector))
 
     def to_dict(self) -> dict:
         energy = self.total_energy()
-        relative_energy_error = (
-            abs((energy - self._initial_energy) / self._initial_energy)
-            if self._initial_energy != 0
-            else 0.0
-        )
+        energy_scale = max(abs(self._initial_energy), 1.0e-30)
+        relative_energy_error = abs(energy - self._initial_energy) / energy_scale
+        momentum = self.total_momentum()
+        angular_momentum = self.total_angular_momentum()
         return {
             "time_seconds": self.time_seconds,
             "time_days": self.time_seconds / SECONDS_PER_DAY,
             "time_years": self.time_seconds / SECONDS_PER_YEAR,
             "step_count": self.step_count,
             "coordinate_system": {
-                "name": "barycentric_demo",
+                "name": "barycentric_cartesian",
                 "unit": "AU",
                 "axes": "right-handed Cartesian coordinates",
             },
@@ -196,11 +249,7 @@ class UniverseState:
                     "kind": body.kind,
                     "mass_solar": body.mass,
                     "radius": body.radius,
-                    "position": {
-                        "x": body.position[0],
-                        "y": body.position[1],
-                        "z": body.position[2],
-                    },
+                    "position": {"x": body.position[0], "y": body.position[1], "z": body.position[2]},
                     "velocity_au_per_year": {
                         "x": body.velocity[0],
                         "y": body.velocity[1],
@@ -213,16 +262,24 @@ class UniverseState:
                 "total_energy": energy,
                 "initial_energy": self._initial_energy,
                 "relative_energy_error": relative_energy_error,
+                "total_momentum": {"x": momentum[0], "y": momentum[1], "z": momentum[2]},
+                "momentum_magnitude": self._vector_magnitude(momentum),
+                "total_angular_momentum": {
+                    "x": angular_momentum[0],
+                    "y": angular_momentum[1],
+                    "z": angular_momentum[2],
+                },
                 "integrator": "velocity_verlet",
                 "maximum_timestep_days": 0.25,
+                "body_count": len(self.bodies),
             },
             "model": {
-                "name": "newtonian_nbody_demo",
+                "name": "newtonian_nbody",
                 "status": "prototype_physical_model",
                 "description": (
-                    "Newtonian mutual gravity between a one-solar-mass star "
-                    "and an Earth-mass planet, integrated with velocity-Verlet. "
-                    "This is a small two-body demonstration, not a full universe model."
+                    f"Newtonian mutual gravity between {len(self.bodies)} point-mass bodies, "
+                    "integrated with velocity-Verlet. No collisions, relativistic effects, "
+                    "or extended-body structure are modeled."
                 ),
             },
         }

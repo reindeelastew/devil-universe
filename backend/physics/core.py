@@ -36,7 +36,7 @@ class PhysicsParticle:
 
 @dataclass
 class PhysicsState:
-    """The shared state read and updated by all classical law engines."""
+    """The shared state read and updated by all physical-law engines."""
     particles: Dict[str, PhysicsParticle] = field(default_factory=dict)
     time_s: float = 0.0
 
@@ -59,10 +59,10 @@ class PhysicsState:
 
 
 class InteractionCoordinator:
-    """Combines force contributions before applying one shared state update.
+    """Combines force contributions and advances one shared state.
 
-    The initial integrator is a kick-drift-kick predictor-corrector. It is a
-    practical classical prototype, not a relativistic or quantum integrator.
+    The integrator is a kick-drift-kick predictor-corrector. Event-based engines
+    may additionally expose process_events(state, dt_s), called once per step.
     """
 
     def __init__(self, engines: Iterable[object] = ()) -> None:
@@ -95,10 +95,6 @@ class InteractionCoordinator:
             half_velocities[pid] = half_v
             p.position_m = _vadd(p.position_m, _vscale(half_v, dt_s))
 
-        # Evaluate the second force at the drifted positions and midpoint velocity.
-        original_velocities = {
-            pid: p.velocity_m_s for pid, p in state.particles.items()
-        }
         for pid, p in state.particles.items():
             p.velocity_m_s = half_velocities[pid]
         final_forces = self.compute_forces(state)
@@ -109,4 +105,9 @@ class InteractionCoordinator:
                 _vscale(final_forces[pid], 0.5 * dt_s / p.mass_kg),
             )
         state.time_s += dt_s
+
+        for engine in self.engines:
+            process_events = getattr(engine, "process_events", None)
+            if callable(process_events):
+                process_events(state, dt_s)
         return final_forces

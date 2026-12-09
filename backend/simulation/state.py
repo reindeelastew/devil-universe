@@ -142,10 +142,13 @@ class UniverseState:
         body = next((item for item in self.bodies if item.id == body_id), None)
         if body is None:
             raise KeyError(f"unknown body: {body_id}")
-        requested_level = ResolutionLevel[level.upper()] if isinstance(level, str) and level.upper() in ResolutionLevel.__members__ else level
-        if int(requested_level) >= int(ResolutionLevel.REGIONAL) and body.kind not in {"planet", "moon", "dwarf_planet"}:
+        try:
+            requested_level = ResolutionLevel[level.upper()] if isinstance(level, str) else ResolutionLevel(level)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"unknown resolution level: {level}") from exc
+        if requested_level >= ResolutionLevel.REGIONAL and body.kind not in {"planet", "moon", "dwarf_planet"}:
             raise ValueError("regional/local planetary models require a planet or moon body")
-        record = self.resolution.set_level(body_id, level, reason)
+        record = self.resolution.set_level(body_id, requested_level, reason)
         if record.level >= ResolutionLevel.REGIONAL:
             if body_id not in self.planetary:
                 self.planetary[body_id] = PlanetaryEnvironment(body_id=body_id)

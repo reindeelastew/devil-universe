@@ -77,6 +77,6 @@ class ResolutionManager:
                 ResolutionLevel.MACRO: "macro_nbody",
                 ResolutionLevel.REGIONAL: "regional_climate_grid",
                 ResolutionLevel.LOCAL: "regional_climate_grid+local_patch",
-                ResolutionLevel.MICRO: "not_yet_implemented",
+                ResolutionLevel.MICRO: "regional_climate_grid+local_patch+micro_patch",
             }[record.level],
         }

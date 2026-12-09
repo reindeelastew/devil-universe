@@ -19,7 +19,7 @@ class AdaptiveResolutionPolicy:
     max_micro_patches: int = 2
     compute_budget_units: int = 1600
     micro_refine_score: float = 2.0
-    persistence_required: int = 1
+    persistence_required: int = 2
     scan_all_cells: bool = True
     last_metrics: dict | None = None
     active_patch_ids: list[str] = field(default_factory=list)

@@ -14,6 +14,38 @@ DAYS_PER_YEAR = 365.25
 
 
 @dataclass
+class MicroPatch:
+    """8x8 high-detail tile nested inside a local patch."""
+    patch_id: str
+    parent_y: int
+    parent_x: int
+    temperature_c: list[list[float]]
+    elapsed_days: float = 0.0
+
+    @classmethod
+    def create(cls, patch_id, y, x, temperature, size=8):
+        return cls(patch_id, y, x, [[temperature for _ in range(size)] for _ in range(size)])
+
+    def advance_day(self, dt_days=1.0):
+        old = self.temperature_c
+        size = len(old)
+        new = [[0.0] * size for _ in range(size)]
+        for y in range(size):
+            for x in range(size):
+                n = (old[max(0,y-1)][x], old[min(size-1,y+1)][x],
+                     old[y][max(0,x-1)], old[y][min(size-1,x+1)])
+                new[y][x] = old[y][x] + 0.055 * dt_days * (sum(n)/4.0-old[y][x])
+        self.temperature_c = new
+        self.elapsed_days += dt_days
+
+    def to_dict(self):
+        flat = [v for row in self.temperature_c for v in row]
+        return {"patch_id": self.patch_id, "parent_cell": {"y": self.parent_y, "x": self.parent_x},
+                "grid_size": [len(self.temperature_c), len(self.temperature_c[0])],
+                "elapsed_days": self.elapsed_days, "mean_temperature_c": sum(flat)/len(flat)}
+
+
+@dataclass
 class LocalPatch:
     patch_id: str
     center_latitude_deg: float
@@ -21,60 +53,59 @@ class LocalPatch:
     temperature_c: list[list[float]]
     moisture: list[list[float]]
     elapsed_days: float = 0.0
+    micro_patches: dict[str, MicroPatch] = field(default_factory=dict)
 
     @classmethod
     def from_region(cls, patch_id: str, latitude: float, longitude: float,
                     temperature: float, moisture: float, size: int = 8):
-        return cls(
-            patch_id=patch_id,
-            center_latitude_deg=max(-90.0, min(90.0, float(latitude))),
-            center_longitude_deg=((float(longitude) + 180.0) % 360.0) - 180.0,
-            temperature_c=[[temperature for _ in range(size)] for _ in range(size)],
-            moisture=[[moisture for _ in range(size)] for _ in range(size)],
-        )
+        return cls(patch_id, max(-90.0, min(90.0, float(latitude))),
+                   ((float(longitude)+180.0)%360.0)-180.0,
+                   [[temperature for _ in range(size)] for _ in range(size)],
+                   [[moisture for _ in range(size)] for _ in range(size)])
 
-    def advance_day(self, solar_factor: float, dt_days: float = 1.0, greenhouse_offset_c: float = 15.0) -> None:
+    def add_micro_patch(self, patch_id: str, local_y: int = 4, local_x: int = 4):
         size = len(self.temperature_c)
-        old_t = self.temperature_c
-        old_m = self.moisture
-        new_t = [[0.0] * size for _ in range(size)]
-        new_m = [[0.0] * size for _ in range(size)]
-        latitude_factor = max(0.15, math.cos(math.radians(self.center_latitude_deg)))
-        target = -18.0 + 48.0 * latitude_factor * solar_factor + greenhouse_offset_c
+        if not patch_id or patch_id in self.micro_patches:
+            raise ValueError("micro patch id must be non-empty and unique")
+        if not (0 <= local_y < size and 0 <= local_x < size):
+            raise ValueError("micro patch parent cell is outside the local grid")
+        micro = MicroPatch.create(patch_id, local_y, local_x, self.temperature_c[local_y][local_x])
+        self.micro_patches[patch_id] = micro
+        return micro
+
+    def advance_day(self, solar_factor: float, dt_days: float = 1.0,
+                    greenhouse_offset_c: float = 15.0, *, advance_micro: bool = False):
+        size = len(self.temperature_c)
+        old_t, old_m = self.temperature_c, self.moisture
+        new_t, new_m = [[0.0]*size for _ in range(size)], [[0.0]*size for _ in range(size)]
+        target = -18.0 + 48.0 * max(0.15, math.cos(math.radians(self.center_latitude_deg))) * solar_factor + greenhouse_offset_c
         for y in range(size):
             for x in range(size):
-                neighbors = [
-                    old_t[yy][xx]
-                    for yy, xx in ((max(0, y - 1), x), (min(size - 1, y + 1), x),
-                                   (y, max(0, x - 1)), (y, min(size - 1, x + 1)))
-                ]
-                mean_neighbor = sum(neighbors) / 4.0
-                # Fast local thermal response plus weak spatial diffusion.
-                new_t[y][x] = old_t[y][x] + 0.035 * dt_days * (target - old_t[y][x]) + 0.025 * dt_days * (mean_neighbor - old_t[y][x])
-                evaporation = max(0.0, new_t[y][x] + 5.0) * 0.0008 * dt_days
-                condensation = max(0.0, old_m[y][x] + evaporation - 0.72) * 0.08 * dt_days
-                new_m[y][x] = max(0.0, min(1.0, old_m[y][x] + evaporation - condensation))
-        self.temperature_c = new_t
-        self.moisture = new_m
+                n = (old_t[max(0,y-1)][x], old_t[min(size-1,y+1)][x],
+                     old_t[y][max(0,x-1)], old_t[y][min(size-1,x+1)])
+                new_t[y][x] = old_t[y][x] + 0.035*dt_days*(target-old_t[y][x]) + 0.025*dt_days*(sum(n)/4.0-old_t[y][x])
+                evaporation = max(0.0,new_t[y][x]+5.0)*0.0008*dt_days
+                condensation = max(0.0,old_m[y][x]+evaporation-0.72)*0.08*dt_days
+                new_m[y][x] = max(0.0,min(1.0,old_m[y][x]+evaporation-condensation))
+        self.temperature_c, self.moisture = new_t, new_m
         self.elapsed_days += dt_days
+        if advance_micro:
+            for micro in self.micro_patches.values():
+                micro.advance_day(dt_days)
+                y, x = micro.parent_y, micro.parent_x
+                mean = sum(map(sum,micro.temperature_c))/64.0
+                self.temperature_c[y][x] = 0.99*self.temperature_c[y][x] + 0.01*mean
 
-    def to_dict(self) -> dict:
-        flat_t = [v for row in self.temperature_c for v in row]
-        flat_m = [v for row in self.moisture for v in row]
-        return {
-            "patch_id": self.patch_id,
-            "center": {
-                "latitude_deg": self.center_latitude_deg,
-                "longitude_deg": self.center_longitude_deg,
-            },
-            "grid_size": [len(self.temperature_c), len(self.temperature_c[0])],
-            "elapsed_days": self.elapsed_days,
-            "temperature_c": self.temperature_c,
-            "moisture": self.moisture,
-            "mean_temperature_c": sum(flat_t) / len(flat_t),
-            "mean_moisture": sum(flat_m) / len(flat_m),
-            "model": "local_surface_energy_water_balance_v1",
-        }
+    def to_dict(self):
+        flat_t, flat_m = [v for row in self.temperature_c for v in row], [v for row in self.moisture for v in row]
+        return {"patch_id": self.patch_id,
+                "center": {"latitude_deg": self.center_latitude_deg, "longitude_deg": self.center_longitude_deg},
+                "grid_size": [len(self.temperature_c),len(self.temperature_c[0])],
+                "elapsed_days": self.elapsed_days, "temperature_c": self.temperature_c,
+                "moisture": self.moisture, "mean_temperature_c": sum(flat_t)/len(flat_t),
+                "mean_moisture": sum(flat_m)/len(flat_m),
+                "micro_patches": {k:v.to_dict() for k,v in self.micro_patches.items()},
+                "model": "local_surface_energy_water_balance_v2"}
 
 
 @dataclass
@@ -175,7 +206,7 @@ class PlanetaryEnvironment:
         return sorted(results, key=lambda item: item["score"], reverse=True)
 
     def _couple_patch_to_region(self, patch: LocalPatch, dt_days: float,
-                                solar_factor: float) -> None:
+                                solar_factor: float, *, advance_micro: bool = False) -> None:
         """Exchange boundary conditions and a small weighted sub-grid feedback."""
         row, col = self._nearest_cell(patch.center_latitude_deg, patch.center_longitude_deg)
         parent_t = self.temperature_c[row][col]
@@ -187,7 +218,7 @@ class PlanetaryEnvironment:
                 if y in (0, size - 1) or x in (0, size - 1):
                     patch.temperature_c[y][x] += boundary_strength * (parent_t - patch.temperature_c[y][x])
                     patch.moisture[y][x] += boundary_strength * (parent_m - patch.moisture[y][x])
-        patch.advance_day(solar_factor, dt_days, self.greenhouse_offset_c)
+        patch.advance_day(solar_factor, dt_days, self.greenhouse_offset_c, advance_micro=advance_micro)
         local_t = sum(map(sum, patch.temperature_c)) / (size * size)
         local_m = sum(map(sum, patch.moisture)) / (size * size)
         weight = 0.02
@@ -204,7 +235,7 @@ class PlanetaryEnvironment:
         self.coupling_diagnostics["last_moisture_delta"] = delta_m
         self.coupling_diagnostics["cumulative_abs_temperature_delta_c"] += abs(delta_t)
 
-    def advance(self, seconds: float, stellar_flux_w_m2: float = 1361.0, *, advance_local: bool = True) -> None:
+    def advance(self, seconds: float, stellar_flux_w_m2: float = 1361.0, *, advance_local: bool = True, advance_micro: bool = False) -> None:
         if seconds < 0 or not math.isfinite(seconds):
             raise ValueError("seconds must be finite and non-negative")
         days = seconds / SECONDS_PER_DAY
@@ -238,7 +269,7 @@ class PlanetaryEnvironment:
             self.elapsed_days += dt_days
             if advance_local:
                 for patch in self.local_patches.values():
-                    self._couple_patch_to_region(patch, dt_days, solar_factor)
+                    self._couple_patch_to_region(patch, dt_days, solar_factor, advance_micro=advance_micro)
 
     def to_dict(self) -> dict:
         flat_t = [v for row in self.temperature_c for v in row]

@@ -72,3 +72,19 @@ field theory implementation.
   Maxwell equations or evolve radiation fields.
 - The shared coordinator uses a basic kick-drift-kick integrator; specialized
   relativistic, quantum, and magnetic-field integrators remain future work.
+
+
+## Particle catalog
+
+`PARTICLE_CATALOG` defines the intrinsic reference properties of the proton, neutron, and electron. Use `create_particle(species, particle_id, ...)` to construct a dynamic `PhysicsParticle` with catalog mass, electric charge, and descriptive quantum-number metadata.
+
+```python
+from backend.physics import create_particle, PhysicsState
+
+state = PhysicsState()
+state.add_particle(create_particle("proton", "p1", position_m=(0, 0, 0)))
+state.add_particle(create_particle("neutron", "n1", position_m=(1e-15, 0, 0)))
+state.add_particle(create_particle("electron", "e1"))
+```
+
+The catalog includes spin (in units of hbar), baryon/lepton number, and quark-content metadata for nucleons. Proton and neutron are composite hadrons; their quark content is descriptive and does not mean this version simulates quark/gluon dynamics. Catalog nucleon masses are measured rest masses, not sums of free constituent-quark masses.

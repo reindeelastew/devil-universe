@@ -27,13 +27,13 @@ def test_coulomb_like_charges_repel_and_opposite_charges_attract():
     state.add_particle(PhysicsParticle("b", 1.0, 1.0, (2, 0, 0)))
     engine = ElectromagneticEngine(coulomb_constant=1.0)
     force = engine.compute_forces(state)
-    assert force["a"][0] > 0
-    assert force["b"][0] < 0
+    assert force["a"][0] < 0
+    assert force["b"][0] > 0
 
     state.particles["b"].charge_c = -1.0
     force = engine.compute_forces(state)
-    assert force["a"][0] < 0
-    assert force["b"][0] > 0
+    assert force["a"][0] > 0
+    assert force["b"][0] < 0
 
 
 def test_lorentz_magnetic_force_is_perpendicular_to_velocity():

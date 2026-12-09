@@ -65,8 +65,11 @@ class ResolutionManager:
             "level": NAMES[record.level],
             "level_index": int(record.level),
             "reason": record.reason,
-            "physics_backend": (
-                "macro_nbody" if record.level <= ResolutionLevel.MACRO
-                else "not_yet_implemented"
-            ),
+            "physics_backend": {
+                ResolutionLevel.COARSE: "coarse_aggregate_not_implemented",
+                ResolutionLevel.MACRO: "macro_nbody",
+                ResolutionLevel.REGIONAL: "regional_climate_grid",
+                ResolutionLevel.LOCAL: "regional_climate_grid+local_patch",
+                ResolutionLevel.MICRO: "not_yet_implemented",
+            }[record.level],
         }

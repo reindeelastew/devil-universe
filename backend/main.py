@@ -14,7 +14,7 @@ from backend.simulation.state import UniverseState
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
 
-app = FastAPI(title="DEVIL UNIVERSE", version="0.3.0")
+app = FastAPI(title="DEVIL UNIVERSE", version="0.4.0")
 state = UniverseState()
 state_lock = asyncio.Lock()
 connections: set[WebSocket] = set()
@@ -61,7 +61,7 @@ async def broadcast_state() -> None:
 
 @app.get("/api/health")
 async def health() -> dict:
-    return {"status": "ok", "project": "DEVIL UNIVERSE", "version": "0.3.0"}
+    return {"status": "ok", "project": "DEVIL UNIVERSE", "version": "0.4.0"}
 
 
 @app.get("/api/state")

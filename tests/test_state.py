@@ -202,7 +202,7 @@ def test_adaptive_resolution_promotes_to_local_when_gradient_is_high():
     env.temperature_c[row][col] = 100.0
     state.advance(3600.0)
     assert state.resolution.to_dict("planet-1")["level"] == "local"
-    assert "adaptive-focus" in env.local_patches
+    assert any(key.startswith("adaptive-r") for key in env.local_patches)
 
 
 def test_adaptive_resolution_demotes_after_calm_steps():

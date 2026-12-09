@@ -199,3 +199,21 @@ Colabでは `Untitled6.ipynb` を開き、セルを上から順に実行しま�
 ---
 
 **最終目標：設計者が初期条件と法則を与えれば、宇宙が自ら歴史を作り出す。**
+
+
+### 双方向連携と自動適応（追加）
+
+- Regional→Local：親セルの温度・水分をLocalパッチの境界条件として弱く反映します。
+- Local→Regional：Localパッチの平均状態を親セルへ2%の重みでフィードバックします。これはサブグリッド近似であり、厳密な保存則を保証するものではありません。
+- 自動適応：注目地点の周辺3×3 Regionalセルの温度・水分勾配を毎ステップ評価します。閾値超過でLocalへ昇格し、低勾配が既定5回連続するとRegionalへ戻ります（ヒステリシス）。Localパッチは保持して再利用します。
+
+使用例：
+
+```python
+state.enable_adaptive_resolution(
+    "planet-1", latitude_deg=35.0, longitude_deg=135.0
+)
+state.advance(86_400.0)
+```
+
+自動切替の停止は state.disable_adaptive_resolution("planet-1") で行います。

@@ -1,0 +1,190 @@
+"""Regional and local planetary environment models.
+
+These are deliberately simplified, deterministic climate prototypes, not
+general circulation models. Regional cells represent broad surface areas;
+local patches refine one selected region without replacing the global grid.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+
+SECONDS_PER_DAY = 86_400.0
+DAYS_PER_YEAR = 365.25
+
+
+@dataclass
+class LocalPatch:
+    patch_id: str
+    center_latitude_deg: float
+    center_longitude_deg: float
+    temperature_c: list[list[float]]
+    moisture: list[list[float]]
+    elapsed_days: float = 0.0
+
+    @classmethod
+    def from_region(cls, patch_id: str, latitude: float, longitude: float,
+                    temperature: float, moisture: float, size: int = 8):
+        return cls(
+            patch_id=patch_id,
+            center_latitude_deg=max(-90.0, min(90.0, float(latitude))),
+            center_longitude_deg=((float(longitude) + 180.0) % 360.0) - 180.0,
+            temperature_c=[[temperature for _ in range(size)] for _ in range(size)],
+            moisture=[[moisture for _ in range(size)] for _ in range(size)],
+        )
+
+    def advance_day(self, solar_factor: float) -> None:
+        size = len(self.temperature_c)
+        old_t = self.temperature_c
+        old_m = self.moisture
+        new_t = [[0.0] * size for _ in range(size)]
+        new_m = [[0.0] * size for _ in range(size)]
+        latitude_factor = max(0.15, math.cos(math.radians(self.center_latitude_deg)))
+        target = -18.0 + 48.0 * latitude_factor * solar_factor
+        for y in range(size):
+            for x in range(size):
+                neighbors = [
+                    old_t[yy][xx]
+                    for yy, xx in ((max(0, y - 1), x), (min(size - 1, y + 1), x),
+                                   (y, max(0, x - 1)), (y, min(size - 1, x + 1)))
+                ]
+                mean_neighbor = sum(neighbors) / 4.0
+                # Fast local thermal response plus weak spatial diffusion.
+                new_t[y][x] = old_t[y][x] + 0.035 * (target - old_t[y][x]) + 0.025 * (mean_neighbor - old_t[y][x])
+                evaporation = max(0.0, new_t[y][x] + 5.0) * 0.0008
+                condensation = max(0.0, old_m[y][x] + evaporation - 0.72) * 0.08
+                new_m[y][x] = max(0.0, min(1.0, old_m[y][x] + evaporation - condensation))
+        self.temperature_c = new_t
+        self.moisture = new_m
+        self.elapsed_days += 1.0
+
+    def to_dict(self) -> dict:
+        flat_t = [v for row in self.temperature_c for v in row]
+        flat_m = [v for row in self.moisture for v in row]
+        return {
+            "patch_id": self.patch_id,
+            "center": {
+                "latitude_deg": self.center_latitude_deg,
+                "longitude_deg": self.center_longitude_deg,
+            },
+            "grid_size": [len(self.temperature_c), len(self.temperature_c[0])],
+            "elapsed_days": self.elapsed_days,
+            "temperature_c": self.temperature_c,
+            "moisture": self.moisture,
+            "mean_temperature_c": sum(flat_t) / len(flat_t),
+            "mean_moisture": sum(flat_m) / len(flat_m),
+            "model": "local_surface_energy_water_balance_v1",
+        }
+
+
+@dataclass
+class PlanetaryEnvironment:
+    """A coarse regional climate grid plus optional nested local patches."""
+
+    body_id: str
+    radius_km: float = 6371.0
+    axial_tilt_deg: float = 23.44
+    albedo: float = 0.30
+    greenhouse_offset_c: float = 15.0
+    rows: int = 12
+    columns: int = 24
+    elapsed_days: float = 0.0
+    temperature_c: list[list[float]] = field(default_factory=list)
+    moisture: list[list[float]] = field(default_factory=list)
+    local_patches: dict[str, LocalPatch] = field(default_factory=dict)
+
+    def __post_init__(self):
+        if not self.temperature_c:
+            self.temperature_c = []
+            self.moisture = []
+            for row in range(self.rows):
+                latitude = -90.0 + (row + 0.5) * 180.0 / self.rows
+                base = -18.0 + 48.0 * max(0.15, math.cos(math.radians(latitude))) + self.greenhouse_offset_c
+                self.temperature_c.append([base for _ in range(self.columns)])
+                self.moisture.append([0.45 for _ in range(self.columns)])
+        self._validate()
+
+    def _validate(self):
+        if self.rows < 4 or self.columns < 8:
+            raise ValueError("regional grid must be at least 4x8")
+        if not 0.0 <= self.albedo <= 1.0:
+            raise ValueError("albedo must be between 0 and 1")
+        if self.radius_km <= 0 or not math.isfinite(self.radius_km):
+            raise ValueError("radius_km must be finite and positive")
+
+    def _nearest_cell(self, latitude: float, longitude: float) -> tuple[int, int]:
+        lat = max(-90.0, min(90.0, latitude))
+        lon = ((longitude + 180.0) % 360.0) - 180.0
+        row = min(self.rows - 1, max(0, int((lat + 90.0) / 180.0 * self.rows)))
+        col = int((lon + 180.0) / 360.0 * self.columns) % self.columns
+        return row, col
+
+    def add_local_patch(self, patch_id: str, latitude: float, longitude: float) -> LocalPatch:
+        if not patch_id or patch_id in self.local_patches:
+            raise ValueError("patch_id must be non-empty and unique")
+        row, col = self._nearest_cell(latitude, longitude)
+        patch = LocalPatch.from_region(
+            patch_id, latitude, longitude,
+            self.temperature_c[row][col], self.moisture[row][col],
+        )
+        self.local_patches[patch_id] = patch
+        return patch
+
+    def advance(self, seconds: float, stellar_flux_w_m2: float = 1361.0) -> None:
+        if seconds < 0 or not math.isfinite(seconds):
+            raise ValueError("seconds must be finite and non-negative")
+        days = seconds / SECONDS_PER_DAY
+        steps = max(1, math.ceil(days)) if days > 0 else 0
+        dt_days = days / steps if steps else 0.0
+        solar_factor = max(0.0, stellar_flux_w_m2 / 1361.0) * (1.0 - self.albedo) / 0.70
+        for _ in range(steps):
+            old_t = self.temperature_c
+            old_m = self.moisture
+            new_t = [[0.0] * self.columns for _ in range(self.rows)]
+            new_m = [[0.0] * self.columns for _ in range(self.rows)]
+            seasonal_phase = 2.0 * math.pi * ((self.elapsed_days % DAYS_PER_YEAR) / DAYS_PER_YEAR)
+            declination = math.radians(self.axial_tilt_deg) * math.sin(seasonal_phase)
+            for row in range(self.rows):
+                latitude = math.radians(-90.0 + (row + 0.5) * 180.0 / self.rows)
+                seasonal_insolation = max(0.08, math.cos(latitude - declination))
+                target = -18.0 + 48.0 * seasonal_insolation * solar_factor + self.greenhouse_offset_c
+                for col in range(self.columns):
+                    left = (col - 1) % self.columns
+                    right = (col + 1) % self.columns
+                    up = max(0, row - 1)
+                    down = min(self.rows - 1, row + 1)
+                    neighbor_mean = (old_t[up][col] + old_t[down][col] + old_t[row][left] + old_t[row][right]) / 4.0
+                    temperature = old_t[row][col] + 0.012 * dt_days * (target - old_t[row][col]) + 0.018 * dt_days * (neighbor_mean - old_t[row][col])
+                    evaporation = max(0.0, temperature + 5.0) * 0.00012 * dt_days
+                    condensation = max(0.0, old_m[row][col] + evaporation - 0.72) * 0.025 * dt_days
+                    new_t[row][col] = temperature
+                    new_m[row][col] = max(0.0, min(1.0, old_m[row][col] + evaporation - condensation))
+            self.temperature_c = new_t
+            self.moisture = new_m
+            self.elapsed_days += dt_days
+            for patch in self.local_patches.values():
+                patch.advance_day(solar_factor)
+
+    def to_dict(self) -> dict:
+        flat_t = [v for row in self.temperature_c for v in row]
+        flat_m = [v for row in self.moisture for v in row]
+        return {
+            "body_id": self.body_id,
+            "grid": {"rows": self.rows, "columns": self.columns},
+            "elapsed_days": self.elapsed_days,
+            "temperature_c": self.temperature_c,
+            "moisture": self.moisture,
+            "summary": {
+                "mean_temperature_c": sum(flat_t) / len(flat_t),
+                "min_temperature_c": min(flat_t),
+                "max_temperature_c": max(flat_t),
+                "mean_moisture": sum(flat_m) / len(flat_m),
+            },
+            "local_patches": {key: patch.to_dict() for key, patch in self.local_patches.items()},
+            "model": "regional_energy_water_balance_v1",
+            "limitations": [
+                "simplified energy and moisture balance",
+                "no fluid-dynamical atmospheric circulation",
+                "no oceans, topography, clouds, or chemistry yet",
+            ],
+        }

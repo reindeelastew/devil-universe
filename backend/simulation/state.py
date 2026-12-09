@@ -160,6 +160,10 @@ class UniverseState:
                 environment.add_local_patch(
                     "default-local", latitude_deg, longitude_deg
                 )
+            if record.level >= ResolutionLevel.MICRO:
+                local_patch = environment.local_patches["default-local"]
+                if "default-micro" not in local_patch.micro_patches:
+                    local_patch.add_micro_patch("default-micro")
         return {
             **self.resolution.to_dict(body_id),
             "planetary_model": self.planetary[body_id].to_dict()

@@ -108,6 +108,7 @@ state.advance(86_400.0)
 HTTP API：
 - `POST /api/bodies/{body_id}/resolution` — `{"level":"regional"}` または `{"level":"local","latitude_deg":35,"longitude_deg":135}`
 - `POST /api/bodies/{body_id}/local-patches` — Regional以上の惑星に追加の局所パッチを作成
+- `POST /api/bodies/{body_id}/adaptive-resolution` — 注目地点・勾配閾値を指定して自動適応を有効化（`enabled: false` で停止）
 
 ## 7. ディレクトリ構成
 

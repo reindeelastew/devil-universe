@@ -10,7 +10,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 import math
 
-from .resolution import ResolutionManager
+from .resolution import ResolutionLevel, ResolutionManager
+from .planetary import PlanetaryEnvironment, SECONDS_PER_DAY
 
 SECONDS_PER_DAY = 86_400.0
 DAYS_PER_YEAR = 365.25
@@ -50,6 +51,7 @@ class UniverseState:
         self._initial_energy = self.total_energy()
         self._initial_bodies = deepcopy(self.bodies)
         self.resolution = ResolutionManager([body.id for body in self.bodies])
+        self.planetary: dict[str, PlanetaryEnvironment] = {}
 
     def _initialize_demo_system(self) -> None:
         """Create a compact Sun-Earth-Jupiter-like three-body demonstration."""
@@ -136,9 +138,35 @@ class UniverseState:
         self._initial_bodies = deepcopy(self.bodies)
         return body
 
-    def set_resolution(self, body_id, level, *, reason):
-        self.resolution.set_level(body_id, level, reason)
-        return self.resolution.to_dict(body_id)
+    def set_resolution(self, body_id, level, *, reason, latitude_deg=0.0, longitude_deg=0.0):
+        body = next((item for item in self.bodies if item.id == body_id), None)
+        if body is None:
+            raise KeyError(f"unknown body: {body_id}")
+        record = self.resolution.set_level(body_id, level, reason)
+        if record.level >= ResolutionLevel.REGIONAL:
+            if body.kind not in {"planet", "moon", "dwarf_planet"}:
+                raise ValueError("regional/local planetary models require a planet or moon body")
+            if body_id not in self.planetary:
+                self.planetary[body_id] = PlanetaryEnvironment(body_id=body_id)
+        if record.level >= ResolutionLevel.LOCAL:
+            environment = self.planetary[body_id]
+            if "default-local" not in environment.local_patches:
+                environment.add_local_patch(
+                    "default-local", latitude_deg, longitude_deg
+                )
+        return {
+            **self.resolution.to_dict(body_id),
+            "planetary_model": self.planetary[body_id].to_dict()
+            if body_id in self.planetary else None,
+        }
+
+    def add_local_patch(self, body_id, patch_id, latitude_deg, longitude_deg):
+        if body_id not in self.planetary:
+            raise ValueError("promote the planet to regional resolution first")
+        patch = self.planetary[body_id].add_local_patch(
+            patch_id, latitude_deg, longitude_deg
+        )
+        return patch.to_dict()
 
     def _accelerations(self) -> list[list[float]]:
         accelerations = [[0.0, 0.0, 0.0] for _ in self.bodies]
@@ -188,6 +216,23 @@ class UniverseState:
             dt = min(remaining_years, MAX_STEP_YEARS)
             self._integrate_step(dt)
             remaining_years -= dt
+        for body_id, environment in self.planetary.items():
+            record = self.resolution.get(body_id)
+            if record.level < ResolutionLevel.REGIONAL:
+                continue
+            planet = next((item for item in self.bodies if item.id == body_id), None)
+            if planet is None:
+                continue
+            star = next((item for item in self.bodies if item.kind == "star"), None)
+            flux = 1361.0
+            if star is not None:
+                distance_squared = sum(
+                    (planet.position[axis] - star.position[axis]) ** 2
+                    for axis in range(3)
+                )
+                distance_au = max(0.05, math.sqrt(distance_squared))
+                flux = 1361.0 / (distance_au * distance_au)
+            environment.advance(seconds, stellar_flux_w_m2=flux)
         self.time_seconds += seconds
 
     def reset(self) -> None:
@@ -195,6 +240,8 @@ class UniverseState:
         self.step_count = 0
         self.bodies = deepcopy(self._initial_bodies)
         self._initial_energy = self.total_energy()
+        self.resolution = ResolutionManager([body.id for body in self.bodies])
+        self.planetary = {}
 
     def total_energy(self) -> float:
         kinetic = 0.0
@@ -256,6 +303,7 @@ class UniverseState:
                     "name": body.name,
                     "kind": body.kind,
                     "resolution": self.resolution.to_dict(body.id),
+                    "planetary_environment": self.planetary[body.id].to_dict() if body.id in self.planetary else None,
                     "mass_solar": body.mass,
                     "radius": body.radius,
                     "position": {"x": body.position[0], "y": body.position[1], "z": body.position[2]},

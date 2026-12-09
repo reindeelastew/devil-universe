@@ -196,6 +196,7 @@ def test_adaptive_resolution_promotes_to_local_when_gradient_is_high():
         local_off_temperature_gradient_c=0.01,
         local_on_moisture_gradient=0.9, local_off_moisture_gradient=0.8,
         max_micro_patches=0,
+        persistence_required=1,
     )
     assert state.resolution.to_dict("planet-1")["level"] == "regional"
     env = state.planetary["planet-1"]
@@ -238,6 +239,7 @@ def test_whole_planet_adaptive_scan_creates_patch_at_anomaly():
         local_off_temperature_gradient_c=2.0,
         local_on_moisture_gradient=0.9, local_off_moisture_gradient=0.8,
         max_local_patches=2,
+        persistence_required=1,
     )
     env = state.planetary["planet-1"]
     env.temperature_c[5][7] += 30.0
@@ -291,6 +293,7 @@ def test_adaptive_budget_creates_micro_patch_and_advances_it():
         local_off_temperature_gradient_c=2.0,
         local_on_moisture_gradient=0.9, local_off_moisture_gradient=0.8,
         compute_budget_units=1600, max_local_patches=4, max_micro_patches=2,
+        persistence_required=1,
     )
     env = state.planetary["planet-1"]
     env.temperature_c[5][7] += 30.0

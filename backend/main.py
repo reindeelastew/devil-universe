@@ -31,6 +31,17 @@ class ResolutionRequest(BaseModel):
     longitude_deg: float = Field(default=0.0, ge=-180, le=180)
 
 
+class AdaptiveResolutionRequest(BaseModel):
+    enabled: bool = True
+    latitude_deg: float = Field(default=0.0, ge=-90, le=90)
+    longitude_deg: float = Field(default=0.0, ge=-180, le=180)
+    local_on_temperature_gradient_c: float = Field(default=8.0, gt=0)
+    local_off_temperature_gradient_c: float = Field(default=4.0, ge=0)
+    local_on_moisture_gradient: float = Field(default=0.25, gt=0)
+    local_off_moisture_gradient: float = Field(default=0.12, ge=0)
+    calm_steps_to_demote: int = Field(default=5, ge=1, le=1000)
+
+
 class LocalPatchRequest(BaseModel):
     patch_id: str = Field(min_length=1, max_length=80)
     latitude_deg: float = Field(ge=-90, le=90)
@@ -118,6 +129,31 @@ async def set_body_resolution(body_id: str, request: ResolutionRequest) -> dict:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     await broadcast_state()
     return payload
+
+
+@app.post("/api/bodies/{body_id}/adaptive-resolution")
+async def configure_adaptive_resolution(body_id: str, request: AdaptiveResolutionRequest) -> dict:
+    async with state_lock:
+        try:
+            if request.enabled:
+                policy = state.enable_adaptive_resolution(
+                    body_id,
+                    latitude_deg=request.latitude_deg,
+                    longitude_deg=request.longitude_deg,
+                    enabled=True,
+                    local_on_temperature_gradient_c=request.local_on_temperature_gradient_c,
+                    local_off_temperature_gradient_c=request.local_off_temperature_gradient_c,
+                    local_on_moisture_gradient=request.local_on_moisture_gradient,
+                    local_off_moisture_gradient=request.local_off_moisture_gradient,
+                    calm_steps_to_demote=request.calm_steps_to_demote,
+                )
+            else:
+                policy = state.disable_adaptive_resolution(body_id)
+            payload = state.to_dict()
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await broadcast_state()
+    return {"policy": policy, "state": payload}
 
 
 @app.post("/api/bodies/{body_id}/local-patches")

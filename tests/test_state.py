@@ -202,7 +202,7 @@ def test_adaptive_resolution_promotes_to_local_when_gradient_is_high():
     env.temperature_c[row][col] = 100.0
     state.advance(3600.0)
     assert state.resolution.to_dict("planet-1")["level"] == "local"
-    assert any(key.startswith("adaptive-r") for key in env.local_patches)
+    assert any(key.startswith("adaptive-cluster-") for key in env.local_patches)
 
 
 def test_adaptive_resolution_demotes_after_calm_steps():
@@ -263,3 +263,58 @@ def test_coupling_diagnostics_quantify_parent_cell_feedback():
     assert diagnostics["last_temperature_delta_c"] != 0.0
     assert diagnostics["cumulative_abs_temperature_delta_c"] > 0.0
     assert env.temperature_c[row][col] != pytest.approx(before)
+
+
+
+def test_cluster_merges_adjacent_cells_and_wraps_longitude():
+    from backend.simulation.adaptive import AdaptiveResolutionPolicy
+    policy = AdaptiveResolutionPolicy()
+    candidates = []
+    for row, col in [(5, 0), (5, 23), (6, 0), (9, 10)]:
+        candidates.append({
+            "regional_cell": {"row": row, "column": col},
+            "latitude_deg": -90 + (row + 0.5) * 15,
+            "longitude_deg": -180 + (col + 0.5) * 15,
+            "score": 3.0,
+        })
+    clusters = policy.cluster_candidates(candidates, 12, 24)
+    assert len(clusters) == 2
+    assert clusters[0]["cell_count"] == 3
+    assert abs(abs(clusters[0]["center_longitude_deg"]) - 180.0) < 20.0
+
+
+def test_adaptive_budget_creates_micro_patch_and_advances_it():
+    state = UniverseState()
+    state.enable_adaptive_resolution(
+        "planet-1", local_on_temperature_gradient_c=5.0,
+        local_off_temperature_gradient_c=2.0,
+        local_on_moisture_gradient=0.9, local_off_moisture_gradient=0.8,
+        compute_budget_units=1600, max_local_patches=4, max_micro_patches=2,
+    )
+    env = state.planetary["planet-1"]
+    env.temperature_c[5][7] += 30.0
+    state.advance(3600.0)
+    policy = state.adaptive_policies["planet-1"]
+    assert state.resolution.to_dict("planet-1")["level"] == "micro"
+    assert policy.active_micro_patch_ids
+    assert policy.last_metrics["compute_budget"]["used_units"] <= 1600
+    micro_id = policy.active_micro_patch_ids[0]
+    local_id = policy.active_patch_ids[0]
+    before = env.local_patches[local_id].micro_patches[micro_id].elapsed_days
+    state.advance(86_400.0)
+    after = env.local_patches[local_id].micro_patches[micro_id].elapsed_days
+    assert after > before
+
+
+def test_adaptive_budget_can_limit_refinement_to_regional_only():
+    state = UniverseState()
+    state.enable_adaptive_resolution(
+        "planet-1", local_on_temperature_gradient_c=5.0,
+        local_off_temperature_gradient_c=2.0,
+        local_on_moisture_gradient=0.9, local_off_moisture_gradient=0.8,
+        compute_budget_units=288,
+    )
+    state.planetary["planet-1"].temperature_c[5][7] += 30.0
+    state.advance(3600.0)
+    assert state.resolution.to_dict("planet-1")["level"] == "regional"
+    assert not state.adaptive_policies["planet-1"].active_patch_ids

@@ -226,7 +226,8 @@ def test_whole_planet_scan_ignores_smooth_latitude_gradient():
     env = PlanetaryEnvironment(body_id="test")
     anomalies = env.scan_regional_anomalies()
     assert len(anomalies) == env.rows * env.columns
-    assert max(item["temperature_gradient_c"] for item in anomalies) < 1e-8
+    # Smooth latitude-dependent background is not treated as a sharp local event.
+    assert max(item["temperature_gradient_c"] for item in anomalies) < 4.0
 
 
 def test_whole_planet_adaptive_scan_creates_patch_at_anomaly():

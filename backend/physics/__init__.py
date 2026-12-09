@@ -1,10 +1,12 @@
 """Shared physical-law engines for DEVIL UNIVERSE.
 
-The first implementation uses SI units and classical point-particle models.
+The package currently combines classical forces with effective nuclear models.
 """
 from .core import PhysicsParticle, PhysicsState, InteractionCoordinator
 from .gravity import GravityEngine
 from .electromagnetism import ElectromagneticEngine
+from .strong import StrongInteractionEngine
+from .weak import WeakInteractionEngine
 from .units import (
     au_to_m,
     m_to_au,
@@ -24,6 +26,8 @@ __all__ = [
     "InteractionCoordinator",
     "GravityEngine",
     "ElectromagneticEngine",
+    "StrongInteractionEngine",
+    "WeakInteractionEngine",
     "au_to_m",
     "m_to_au",
     "solar_masses_to_kg",

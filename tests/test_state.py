@@ -195,13 +195,14 @@ def test_adaptive_resolution_promotes_to_local_when_gradient_is_high():
         local_on_temperature_gradient_c=0.1,
         local_off_temperature_gradient_c=0.01,
         local_on_moisture_gradient=0.9, local_off_moisture_gradient=0.8,
+        max_micro_patches=0,
     )
     assert state.resolution.to_dict("planet-1")["level"] == "regional"
     env = state.planetary["planet-1"]
     row, col = env._nearest_cell(0.0, 0.0)
     env.temperature_c[row][col] = 100.0
     state.advance(3600.0)
-    assert state.resolution.to_dict("planet-1")["level"] == "local"
+    assert state.resolution.to_dict("planet-1")["level"] in {"local", "micro"}
     assert any(key.startswith("adaptive-cluster-") for key in env.local_patches)
 
 

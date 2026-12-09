@@ -12,6 +12,7 @@ import math
 
 from .resolution import ResolutionLevel, ResolutionManager
 from .planetary import PlanetaryEnvironment, SECONDS_PER_DAY
+from .adaptive import AdaptiveResolutionPolicy
 
 SECONDS_PER_DAY = 86_400.0
 DAYS_PER_YEAR = 365.25
@@ -52,6 +53,7 @@ class UniverseState:
         self._initial_bodies = deepcopy(self.bodies)
         self.resolution = ResolutionManager([body.id for body in self.bodies])
         self.planetary: dict[str, PlanetaryEnvironment] = {}
+        self.adaptive_policies: dict[str, AdaptiveResolutionPolicy] = {}
 
     def _initialize_demo_system(self) -> None:
         """Create a compact Sun-Earth-Jupiter-like three-body demonstration."""
@@ -175,6 +177,77 @@ class UniverseState:
         )
         return patch.to_dict()
 
+    def enable_adaptive_resolution(
+        self, body_id: str, *, latitude_deg: float = 0.0, longitude_deg: float = 0.0,
+        enabled: bool = True, local_on_temperature_gradient_c: float = 8.0,
+        local_off_temperature_gradient_c: float = 4.0,
+        local_on_moisture_gradient: float = 0.25,
+        local_off_moisture_gradient: float = 0.12,
+        calm_steps_to_demote: int = 5,
+    ) -> dict:
+        body = next((item for item in self.bodies if item.id == body_id), None)
+        if body is None:
+            raise KeyError(f"unknown body: {body_id}")
+        if body.kind not in {"planet", "moon", "dwarf_planet"}:
+            raise ValueError("adaptive planetary resolution requires a planet or moon body")
+        policy = AdaptiveResolutionPolicy(
+            enabled=enabled, focus_latitude_deg=float(latitude_deg),
+            focus_longitude_deg=float(longitude_deg),
+            local_on_temperature_gradient_c=float(local_on_temperature_gradient_c),
+            local_off_temperature_gradient_c=float(local_off_temperature_gradient_c),
+            local_on_moisture_gradient=float(local_on_moisture_gradient),
+            local_off_moisture_gradient=float(local_off_moisture_gradient),
+            calm_steps_to_demote=int(calm_steps_to_demote),
+        )
+        self.adaptive_policies[body_id] = policy
+        if enabled and self.resolution.get(body_id).level < ResolutionLevel.REGIONAL:
+            self.set_resolution(body_id, ResolutionLevel.REGIONAL,
+                                reason="automatic resolution: regional focus enabled")
+        return policy.to_dict()
+
+    def disable_adaptive_resolution(self, body_id: str) -> dict:
+        if body_id not in self.adaptive_policies:
+            raise KeyError(f"no adaptive policy for body: {body_id}")
+        self.adaptive_policies[body_id].enabled = False
+        return self.adaptive_policies[body_id].to_dict()
+
+    def _update_adaptive_resolutions(self) -> None:
+        for body_id, policy in self.adaptive_policies.items():
+            if not policy.enabled or body_id not in self.planetary:
+                continue
+            record = self.resolution.get(body_id)
+            if record.level < ResolutionLevel.REGIONAL:
+                self.set_resolution(body_id, ResolutionLevel.REGIONAL,
+                                    reason="automatic resolution: regional focus active")
+                record = self.resolution.get(body_id)
+            metrics = self.planetary[body_id].regional_metrics(
+                policy.focus_latitude_deg, policy.focus_longitude_deg
+            )
+            policy.last_metrics = metrics
+            policy.evaluation_count += 1
+            hot = (metrics["temperature_gradient_c"] >= policy.local_on_temperature_gradient_c
+                   or metrics["moisture_gradient"] >= policy.local_on_moisture_gradient)
+            calm = (metrics["temperature_gradient_c"] <= policy.local_off_temperature_gradient_c
+                    and metrics["moisture_gradient"] <= policy.local_off_moisture_gradient)
+            if record.level < ResolutionLevel.LOCAL and hot:
+                env = self.planetary[body_id]
+                if "adaptive-focus" not in env.local_patches:
+                    env.add_local_patch("adaptive-focus", policy.focus_latitude_deg,
+                                        policy.focus_longitude_deg)
+                self.resolution.set_level(
+                    body_id, ResolutionLevel.LOCAL,
+                    "automatic resolution: regional gradients exceeded threshold"
+                )
+                policy.calm_steps = 0
+            elif record.level >= ResolutionLevel.LOCAL:
+                policy.calm_steps = policy.calm_steps + 1 if calm else 0
+                if policy.calm_steps >= policy.calm_steps_to_demote:
+                    self.resolution.set_level(
+                        body_id, ResolutionLevel.REGIONAL,
+                        "automatic resolution: local gradients remained calm"
+                    )
+                    policy.calm_steps = 0
+
     def _accelerations(self) -> list[list[float]]:
         accelerations = [[0.0, 0.0, 0.0] for _ in self.bodies]
         softening_squared = SOFTENING_AU**2
@@ -244,6 +317,7 @@ class UniverseState:
                 stellar_flux_w_m2=flux,
                 advance_local=record.level >= ResolutionLevel.LOCAL,
             )
+        self._update_adaptive_resolutions()
         self.time_seconds += seconds
 
     def reset(self) -> None:
@@ -253,6 +327,7 @@ class UniverseState:
         self._initial_energy = self.total_energy()
         self.resolution = ResolutionManager([body.id for body in self.bodies])
         self.planetary = {}
+        self.adaptive_policies = {}
 
     def total_energy(self) -> float:
         kinetic = 0.0
@@ -315,6 +390,8 @@ class UniverseState:
                     "kind": body.kind,
                     "resolution": self.resolution.to_dict(body.id),
                     "planetary_environment": self.planetary[body.id].to_dict() if body.id in self.planetary else None,
+                    "adaptive_resolution": self.adaptive_policies[body.id].to_dict()
+                    if body.id in self.adaptive_policies else None,
                     "mass_solar": body.mass,
                     "radius": body.radius,
                     "position": {"x": body.position[0], "y": body.position[1], "z": body.position[2]},

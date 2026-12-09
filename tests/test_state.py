@@ -322,3 +322,18 @@ def test_adaptive_budget_can_limit_refinement_to_regional_only():
     state.advance(3600.0)
     assert state.resolution.to_dict("planet-1")["level"] == "regional"
     assert not state.adaptive_policies["planet-1"].active_patch_ids
+
+
+def test_temporal_policy_requires_two_consecutive_anomaly_scans_by_default():
+    state = UniverseState()
+    state.enable_adaptive_resolution(
+        "planet-1", local_on_temperature_gradient_c=5.0,
+        local_off_temperature_gradient_c=2.0,
+        local_on_moisture_gradient=0.9, local_off_moisture_gradient=0.8,
+    )
+    env = state.planetary["planet-1"]
+    env.temperature_c[5][7] += 30.0
+    state.advance(3600.0)
+    assert not state.adaptive_policies["planet-1"].active_patch_ids
+    state.advance(3600.0)
+    assert state.adaptive_policies["planet-1"].active_patch_ids

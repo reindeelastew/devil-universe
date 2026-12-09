@@ -184,6 +184,8 @@ class UniverseState:
         local_on_moisture_gradient: float = 0.25,
         local_off_moisture_gradient: float = 0.12,
         calm_steps_to_demote: int = 5, max_local_patches: int = 4,
+        max_micro_patches: int = 2, compute_budget_units: int = 1600,
+        micro_refine_score: float = 2.0, persistence_required: int = 1,
         scan_all_cells: bool = True,
     ) -> dict:
         body = next((item for item in self.bodies if item.id == body_id), None)
@@ -200,6 +202,10 @@ class UniverseState:
             local_off_moisture_gradient=float(local_off_moisture_gradient),
             calm_steps_to_demote=int(calm_steps_to_demote),
             max_local_patches=int(max_local_patches),
+            max_micro_patches=int(max_micro_patches),
+            compute_budget_units=int(compute_budget_units),
+            micro_refine_score=float(micro_refine_score),
+            persistence_required=int(persistence_required),
             scan_all_cells=bool(scan_all_cells),
         )
         self.adaptive_policies[body_id] = policy
@@ -221,64 +227,108 @@ class UniverseState:
             record = self.resolution.get(body_id)
             if record.level < ResolutionLevel.REGIONAL:
                 self.set_resolution(body_id, ResolutionLevel.REGIONAL,
-                                    reason="automatic resolution: regional focus active")
+                                    reason="automatic resolution: regional scan active")
                 record = self.resolution.get(body_id)
             env = self.planetary[body_id]
             policy.evaluation_count += 1
             if policy.scan_all_cells:
                 candidates = env.scan_regional_anomalies()
             else:
-                candidates = [env.regional_metrics(
-                    policy.focus_latitude_deg, policy.focus_longitude_deg
-                )]
-                candidates[0].update({
-                    "latitude_deg": policy.focus_latitude_deg,
-                    "longitude_deg": policy.focus_longitude_deg,
-                })
-            active = []
-            created = []
-            for candidate in candidates:
-                hot = (
-                    candidate["temperature_gradient_c"] >= policy.local_on_temperature_gradient_c
-                    or candidate["moisture_gradient"] >= policy.local_on_moisture_gradient
-                )
-                if hot:
-                    active.append(candidate)
-            for index, candidate in enumerate(active[:policy.max_local_patches]):
-                patch_id = f"adaptive-r{candidate['regional_cell']['row']}-c{candidate['regional_cell']['column']}"
+                item = env.regional_metrics(policy.focus_latitude_deg, policy.focus_longitude_deg)
+                item.update({"latitude_deg": policy.focus_latitude_deg,
+                             "longitude_deg": policy.focus_longitude_deg,
+                             "score": max(item["temperature_gradient_c"] / policy.local_on_temperature_gradient_c,
+                                          item["moisture_gradient"] / policy.local_on_moisture_gradient)})
+                candidates = [item]
+
+            persistent = []
+            for item in candidates:
+                row, col = item["regional_cell"]["row"], item["regional_cell"]["column"]
+                key = f"{row}:{col}"
+                on = (item["temperature_gradient_c"] >= policy.local_on_temperature_gradient_c
+                      or item["moisture_gradient"] >= policy.local_on_moisture_gradient)
+                off = (item["temperature_gradient_c"] >= policy.local_off_temperature_gradient_c
+                       or item["moisture_gradient"] >= policy.local_off_moisture_gradient)
+                if on:
+                    policy.cell_persistence[key] = policy.cell_persistence.get(key, 0) + 1
+                elif not off:
+                    policy.cell_persistence[key] = max(0, policy.cell_persistence.get(key, 0) - 1)
+                    if policy.cell_persistence[key] == 0:
+                        policy.cell_persistence.pop(key, None)
+                if off and policy.cell_persistence.get(key, 0) >= policy.persistence_required:
+                    persistent.append(item)
+
+            clusters = policy.cluster_candidates(persistent, env.rows, env.columns)
+            regional_units = env.rows * env.columns
+            remaining = max(0, policy.compute_budget_units - regional_units)
+            local_slots = min(policy.max_local_patches, remaining // 64)
+            chosen = clusters[:local_slots]
+            remaining -= len(chosen) * 64
+            micro_slots = min(policy.max_micro_patches, remaining // 256)
+            micro_chosen = [x for x in chosen if x["score"] >= policy.micro_refine_score][:micro_slots]
+
+            desired, created = [], []
+            for cluster in chosen:
+                seed = cluster["cells"][0]
+                patch_id = f"adaptive-cluster-r{seed['row']}-c{seed['column']}"
+                desired.append(patch_id)
                 if patch_id not in env.local_patches:
-                    env.add_local_patch(
-                        patch_id, candidate["latitude_deg"], candidate["longitude_deg"]
-                    )
+                    env.add_local_patch(patch_id, cluster["center_latitude_deg"], cluster["center_longitude_deg"])
                     created.append(patch_id)
-            policy.active_patch_ids = [
-                patch_id for patch_id in env.local_patches
-                if patch_id.startswith("adaptive-r")
-            ]
+            for patch_id in list(env.local_patches):
+                if patch_id.startswith("adaptive-") and patch_id not in desired:
+                    del env.local_patches[patch_id]
+
+            desired_micro, micro_created = [], []
+            for cluster in micro_chosen:
+                seed = cluster["cells"][0]
+                local_id = f"adaptive-cluster-r{seed['row']}-c{seed['column']}"
+                micro_id = f"micro-{local_id}"
+                desired_micro.append(micro_id)
+                local = env.local_patches.get(local_id)
+                if local is not None and micro_id not in local.micro_patches:
+                    local.add_micro_patch(micro_id, local_y=4, local_x=4)
+                    micro_created.append(micro_id)
+            for local in env.local_patches.values():
+                for micro_id in list(local.micro_patches):
+                    if micro_id.startswith("micro-adaptive-") and micro_id not in desired_micro:
+                        del local.micro_patches[micro_id]
+
+            policy.active_patch_ids = desired
+            policy.active_micro_patch_ids = desired_micro
+            used = regional_units + len(desired) * 64 + len(desired_micro) * 256
             policy.last_metrics = {
-                "cells_scanned": env.rows * env.columns if policy.scan_all_cells else 1,
-                "candidate_count": len(active),
+                "cells_scanned": regional_units if policy.scan_all_cells else 1,
+                "raw_anomaly_cells": len(persistent),
+                "cluster_count": len(clusters),
+                "clusters": clusters[:8],
                 "created_patch_ids": created,
+                "created_micro_patch_ids": micro_created,
+                "compute_budget": {"budget_units": policy.compute_budget_units,
+                                   "regional_units": regional_units,
+                                   "local_units": len(desired) * 64,
+                                   "micro_units": len(desired_micro) * 256,
+                                   "used_units": used,
+                                   "remaining_units": policy.compute_budget_units - used},
+                "temporal_tracking": {"tracked_cells": len(policy.cell_persistence),
+                                      "persistence_required": policy.persistence_required},
                 "top_anomalies": candidates[:5],
             }
-            if active:
-                if record.level < ResolutionLevel.LOCAL:
-                    self.resolution.set_level(
-                        body_id, ResolutionLevel.LOCAL,
-                        "automatic resolution: whole-planet local anomalies detected"
-                    )
+            if desired:
+                level = ResolutionLevel.MICRO if desired_micro else ResolutionLevel.LOCAL
+                self.resolution.set_level(body_id, level,
+                    "automatic resolution: clustered anomalies refined within compute budget")
                 policy.calm_steps = 0
             elif record.level >= ResolutionLevel.LOCAL:
                 policy.calm_steps += 1
                 if policy.calm_steps >= policy.calm_steps_to_demote:
                     for patch_id in list(env.local_patches):
-                        if patch_id.startswith("adaptive-r"):
+                        if patch_id.startswith("adaptive-"):
                             del env.local_patches[patch_id]
                     policy.active_patch_ids = []
-                    self.resolution.set_level(
-                        body_id, ResolutionLevel.REGIONAL,
-                        "automatic resolution: no local anomalies remain"
-                    )
+                    policy.active_micro_patch_ids = []
+                    self.resolution.set_level(body_id, ResolutionLevel.REGIONAL,
+                        "automatic resolution: anomaly clusters dissipated")
                     policy.calm_steps = 0
 
     def _accelerations(self) -> list[list[float]]:
@@ -349,6 +399,7 @@ class UniverseState:
                 seconds,
                 stellar_flux_w_m2=flux,
                 advance_local=record.level >= ResolutionLevel.LOCAL,
+                advance_micro=record.level >= ResolutionLevel.MICRO,
             )
         self._update_adaptive_resolutions()
         self.time_seconds += seconds

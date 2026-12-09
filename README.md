@@ -83,7 +83,31 @@ DEVIL UNIVERSE は、宇宙の初期条件と物理法則を与えることで�
 | local | 局所現象の詳細モデル | 未実装 |
 | micro | 分子・微視的モデル | 未実装 |
 
-すべての天体はmacroで開始します。Pythonから `state.set_resolution("planet-1", "regional", reason="climate study")` のように対象ごとの要求レベルを変更できます。現段階ではこれは解像度の管理メタデータであり、regional以上の物理計算を実行するものではありません。状態出力の `physics_backend` で実装状況を明示します。詳細モデルを追加する際は、マクロ状態との受け渡し・保存量・誤差を定義して接続します。
+すべての天体はmacroで開始します。Pythonから `state.set_resolution("planet-1", "regional", reason="climate study")` のように対象ごとの要求レベルを変更できます。現段階ではこれは解像度の管理メタデータであり、regional/localの簡易惑星環境モデルは実行されます。状態出力の `physics_backend` で実装状況を明示します。詳細モデルを追加する際は、マクロ状態との受け渡し・保存量・誤差を定義して接続します。
+
+### Regional / Localの実計算
+
+- Regional：惑星表面を12×24の緯度・経度格子で表現し、簡易的な放射収支・熱緩和・水分収支を日単位で更新します。恒星からの距離に応じた入射フラックスも反映します。
+- Local：指定した緯度・経度の周辺に8×8格子の局所パッチを生成し、Regionalの該当セルの温度・水分状態を初期値として、より速い局所熱応答と空間拡散を計算します。
+- Localパッチは親惑星がLocalレベルの間だけ進みます。複数パッチを追加でき、Regional格子は維持されます。
+- 現段階は教育・開発用の簡易モデルです。大気循環の流体方程式、海洋、地形、雲、季節ごとの現実的な気候再現、物質輸送は未実装です。現実の気候予測モデルとしては扱いません。
+
+Pythonからの使用例：
+
+```python
+state.set_resolution(
+    "planet-1", "regional", reason="regional climate simulation"
+)
+state.set_resolution(
+    "planet-1", "local", reason="refine selected location",
+    latitude_deg=35.0, longitude_deg=135.0
+)
+state.advance(86_400.0)
+```
+
+HTTP API：
+- `POST /api/bodies/{body_id}/resolution` — `{"level":"regional"}` または `{"level":"local","latitude_deg":35,"longitude_deg":135}`
+- `POST /api/bodies/{body_id}/local-patches` — Regional以上の惑星に追加の局所パッチを作成
 
 ## 7. ディレクトリ構成
 
@@ -93,7 +117,8 @@ devil-universe/
 │   ├── main.py
 │   └── simulation/
 │       ├── state.py
-│       └── resolution.py
+│       ├── resolution.py
+│       └── planetary.py
 ├── frontend/
 │   ├── index.html
 │   ├── css/style.css

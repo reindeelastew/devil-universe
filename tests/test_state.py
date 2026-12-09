@@ -171,3 +171,51 @@ def test_subday_local_step_does_not_advance_a_full_day():
     body = next(b for b in state.to_dict()["bodies"] if b["id"] == "planet-1")
     patch = body["planetary_environment"]["local_patches"]["default-local"]
     assert patch["elapsed_days"] == pytest.approx(1.0 / 24.0)
+
+
+
+def test_local_regional_bidirectional_coupling():
+    state = UniverseState()
+    state.set_resolution("planet-1", "local", reason="coupling",
+                         latitude_deg=0.0, longitude_deg=0.0)
+    env = state.planetary["planet-1"]
+    row, col = env._nearest_cell(0.0, 0.0)
+    patch = env.local_patches["default-local"]
+    patch.temperature_c = [[80.0] * 8 for _ in range(8)]
+    before = env.temperature_c[row][col]
+    state.advance(86_400.0)
+    assert env.temperature_c[row][col] != pytest.approx(before)
+    assert patch.elapsed_days == pytest.approx(1.0)
+
+
+def test_adaptive_resolution_promotes_to_local_when_gradient_is_high():
+    state = UniverseState()
+    state.enable_adaptive_resolution(
+        "planet-1", latitude_deg=0.0, longitude_deg=0.0,
+        local_on_temperature_gradient_c=0.1,
+        local_off_temperature_gradient_c=0.01,
+        local_on_moisture_gradient=0.9, local_off_moisture_gradient=0.8,
+    )
+    assert state.resolution.to_dict("planet-1")["level"] == "regional"
+    env = state.planetary["planet-1"]
+    row, col = env._nearest_cell(0.0, 0.0)
+    env.temperature_c[row][col] = 100.0
+    state.advance(3600.0)
+    assert state.resolution.to_dict("planet-1")["level"] == "local"
+    assert "adaptive-focus" in env.local_patches
+
+
+def test_adaptive_resolution_demotes_after_calm_steps():
+    state = UniverseState()
+    state.set_resolution("planet-1", "local", reason="seed",
+                         latitude_deg=0.0, longitude_deg=0.0)
+    state.enable_adaptive_resolution(
+        "planet-1", latitude_deg=0.0, longitude_deg=0.0,
+        local_on_temperature_gradient_c=1000.0,
+        local_off_temperature_gradient_c=999.0,
+        local_on_moisture_gradient=2.0, local_off_moisture_gradient=1.9,
+        calm_steps_to_demote=2,
+    )
+    state.advance(3600.0)
+    state.advance(3600.0)
+    assert state.resolution.to_dict("planet-1")["level"] == "regional"

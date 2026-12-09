@@ -236,7 +236,11 @@ class UniverseState:
                 )
                 distance_au = max(0.05, math.sqrt(distance_squared))
                 flux = 1361.0 / (distance_au * distance_au)
-            environment.advance(seconds, stellar_flux_w_m2=flux)
+            environment.advance(
+                seconds,
+                stellar_flux_w_m2=flux,
+                advance_local=record.level >= ResolutionLevel.LOCAL,
+            )
         self.time_seconds += seconds
 
     def reset(self) -> None:

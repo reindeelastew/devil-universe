@@ -33,14 +33,14 @@ class LocalPatch:
             moisture=[[moisture for _ in range(size)] for _ in range(size)],
         )
 
-    def advance_day(self, solar_factor: float, dt_days: float = 1.0) -> None:
+    def advance_day(self, solar_factor: float, dt_days: float = 1.0, greenhouse_offset_c: float = 15.0) -> None:
         size = len(self.temperature_c)
         old_t = self.temperature_c
         old_m = self.moisture
         new_t = [[0.0] * size for _ in range(size)]
         new_m = [[0.0] * size for _ in range(size)]
         latitude_factor = max(0.15, math.cos(math.radians(self.center_latitude_deg)))
-        target = -18.0 + 48.0 * latitude_factor * solar_factor
+        target = -18.0 + 48.0 * latitude_factor * solar_factor + greenhouse_offset_c
         for y in range(size):
             for x in range(size):
                 neighbors = [
@@ -164,7 +164,7 @@ class PlanetaryEnvironment:
             self.elapsed_days += dt_days
             if advance_local:
                 for patch in self.local_patches.values():
-                    patch.advance_day(solar_factor, dt_days)
+                    patch.advance_day(solar_factor, dt_days, self.greenhouse_offset_c)
 
     def to_dict(self) -> dict:
         flat_t = [v for row in self.temperature_c for v in row]

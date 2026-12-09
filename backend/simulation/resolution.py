@@ -41,6 +41,13 @@ class ResolutionManager:
             raise ValueError("target_id must be non-empty and unique")
         self._records[target_id] = ResolutionRecord(target_id, ResolutionLevel(level))
 
+    def get(self, target_id):
+        """Return the resolution record for a registered target."""
+        try:
+            return self._records[target_id]
+        except KeyError as exc:
+            raise KeyError(f"unknown resolution target: {target_id}") from exc
+
     def set_level(self, target_id, level, reason):
         if target_id not in self._records:
             raise KeyError(f"unknown resolution target: {target_id}")

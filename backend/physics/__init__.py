@@ -7,6 +7,7 @@ from .gravity import GravityEngine
 from .electromagnetism import ElectromagneticEngine
 from .strong import StrongInteractionEngine
 from .weak import WeakInteractionEngine
+from .particles import ParticleSpecies, PARTICLE_CATALOG, ELEMENTARY_CHARGE_C, get_species, create_particle
 from .units import (
     au_to_m,
     m_to_au,
@@ -28,6 +29,11 @@ __all__ = [
     "ElectromagneticEngine",
     "StrongInteractionEngine",
     "WeakInteractionEngine",
+    "ParticleSpecies",
+    "PARTICLE_CATALOG",
+    "ELEMENTARY_CHARGE_C",
+    "get_species",
+    "create_particle",
     "au_to_m",
     "m_to_au",
     "solar_masses_to_kg",

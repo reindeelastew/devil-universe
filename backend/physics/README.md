@@ -1,64 +1,74 @@
-# Physics Core (initial implementation)
+# Physics Core
 
-This package is the first shared law layer for DEVIL UNIVERSE.
+The shared law layer for DEVIL UNIVERSE. Particle positions, masses, charges,
+velocities, forces, and time use SI units.
 
-## Implemented
+## Implemented models
 
-- `PhysicsState` and `PhysicsParticle`: shared classical particle state.
-- `GravityEngine`: pairwise Newtonian point-mass gravity in SI units.
-- `ElectromagneticEngine`: pairwise electrostatic Coulomb force and Lorentz force
-  from a caller-supplied uniform electric/magnetic field.
-- `InteractionCoordinator`: sums force contributions from multiple engines and
-  advances one shared state using a kick-drift-kick predictor-corrector.
-- `units.py`: explicit conversion helpers for the existing AU / solar-mass /
-  Julian-year N-body simulation.
+- `GravityEngine`: Newtonian point-mass gravity.
+- `ElectromagneticEngine`: Coulomb pair forces and Lorentz forces in supplied
+  uniform electric/magnetic fields.
+- `StrongInteractionEngine`: a phenomenological nucleon-nucleon potential:
+  Gaussian attraction plus a short-range repulsive core. It acts only on
+  particles tagged with `metadata["species"]` equal to `proton`, `neutron`,
+  or `nucleon`.
+- `WeakInteractionEngine`: stochastic species transitions using an
+  exponential event hazard. Configure a particle with
+  `metadata["weak_decay_rate_s"]` and `metadata["weak_decay_to"]`. The event
+  changes its species once and is recorded in `engine.events`.
+- `InteractionCoordinator`: sums force engines and advances the shared state.
+  Event engines exposing `process_events(state, dt_s)` are called once per
+  integration step.
 
-## Minimal example
+## Strong interaction example
 
 ```python
-from backend.physics import (
-    PhysicsParticle, PhysicsState, GravityEngine,
-    ElectromagneticEngine, InteractionCoordinator,
-)
+from backend.physics import PhysicsParticle, PhysicsState, StrongInteractionEngine
 
-world = PhysicsState()
-world.add_particle(PhysicsParticle(
-    "positive", mass_kg=1.0, charge_c=1.0,
+nucleus = PhysicsState()
+nucleus.add_particle(PhysicsParticle(
+    "p1", 1.67e-27, metadata={"species": "proton"},
     position_m=(0.0, 0.0, 0.0),
 ))
-world.add_particle(PhysicsParticle(
-    "negative", mass_kg=1.0, charge_c=-1.0,
-    position_m=(1.0, 0.0, 0.0),
+nucleus.add_particle(PhysicsParticle(
+    "n1", 1.67e-27, metadata={"species": "neutron"},
+    position_m=(1.0e-15, 0.0, 0.0),
 ))
-
-physics = InteractionCoordinator([
-    GravityEngine(),
-    ElectromagneticEngine(),
-])
-total_forces = physics.compute_forces(world)
-physics.advance(world, dt_s=1.0e-6)
+nuclear_forces = StrongInteractionEngine().compute_forces(nucleus)
 ```
 
-All positions are metres, masses kilograms, velocities metres/second, charges
-coulombs, electric fields volts/metre, magnetic fields tesla, forces newtons,
-and time seconds.
+## Weak interaction example
 
-## Deliberate limitations
+```python
+from backend.physics import PhysicsParticle, PhysicsState, WeakInteractionEngine
 
-This is a classical prototype, not a complete fundamental-physics simulator.
+state = PhysicsState()
+state.add_particle(PhysicsParticle(
+    "unstable", 1.67e-27,
+    metadata={
+        "species": "neutron",
+        "weak_decay_rate_s": 1.0e-3,
+        "weak_decay_to": "proton",
+    },
+))
+weak = WeakInteractionEngine(seed=42)
+events = weak.process_events(state, dt_s=100.0)
+```
 
-- Gravity is Newtonian; no general relativity or gravitational radiation.
-- Electromagnetism currently includes electrostatic pair forces and Lorentz
-  forces in externally supplied uniform fields. It does not yet solve Maxwell's
-  equations or evolve electromagnetic waves and fields.
-- The coordinator uses a kick-drift-kick predictor-corrector. It is not a
-  relativistic integrator or a specialized long-term Boris particle pusher.
-- Point-particle singularities are reported unless the caller explicitly
-  configures nonzero softening.
-- The new SI state is currently a separate shared physics state. The existing
-  N-body simulation remains intact; unit conversion helpers are provided, but
-  a lossless automatic state adapter is a subsequent integration task.
+## Important physical scope
 
-The next physics milestones are a tested adapter to the existing N-body state,
-electrostatic field solving, Maxwell FDTD, and then quantum/effective models for
-the strong and weak interactions.
+These are deliberately effective first models, not a fundamental quantum
+field theory implementation.
+
+- The strong model is a simplified nucleon-level potential. It does not model
+  quarks, gluons, color charge, QCD, spin/isospin channels, or nuclear
+  shell structure. Its parameter values are tunable demonstration defaults,
+  not a precision fit to measured nuclear data.
+- The weak model implements stochastic state/species transitions. It does not
+  yet create daughter particles, neutrinos, decay energy spectra, or enforce
+  four-momentum and charge conservation across full decay products. It is an
+  event architecture, not a complete beta-decay simulator.
+- Gravity remains Newtonian. Electromagnetism does not yet solve the full
+  Maxwell equations or evolve radiation fields.
+- The shared coordinator uses a basic kick-drift-kick integrator; specialized
+  relativistic, quantum, and magnetic-field integrators remain future work.

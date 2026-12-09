@@ -337,3 +337,14 @@ def test_temporal_policy_requires_two_consecutive_anomaly_scans_by_default():
     assert not state.adaptive_policies["planet-1"].active_patch_ids
     state.advance(3600.0)
     assert state.adaptive_policies["planet-1"].active_patch_ids
+
+
+def test_manual_micro_resolution_creates_and_advances_nested_micro_patch():
+    state = UniverseState()
+    result = state.set_resolution("planet-1", "micro", reason="inspect fine detail")
+    assert result["level"] == "micro"
+    assert result["physics_backend"] == "regional_climate_grid+local_patch+micro_patch"
+    state.advance(86_400.0)
+    body = next(x for x in state.to_dict()["bodies"] if x["id"] == "planet-1")
+    micro = body["planetary_environment"]["local_patches"]["default-local"]["micro_patches"]["default-micro"]
+    assert micro["elapsed_days"] == pytest.approx(1.0)

@@ -130,7 +130,7 @@ class PlanetaryEnvironment:
         self.local_patches[patch_id] = patch
         return patch
 
-    def advance(self, seconds: float, stellar_flux_w_m2: float = 1361.0) -> None:
+    def advance(self, seconds: float, stellar_flux_w_m2: float = 1361.0, *, advance_local: bool = True) -> None:
         if seconds < 0 or not math.isfinite(seconds):
             raise ValueError("seconds must be finite and non-negative")
         days = seconds / SECONDS_PER_DAY
@@ -162,8 +162,9 @@ class PlanetaryEnvironment:
             self.temperature_c = new_t
             self.moisture = new_m
             self.elapsed_days += dt_days
-            for patch in self.local_patches.values():
-                patch.advance_day(solar_factor, dt_days)
+            if advance_local:
+                for patch in self.local_patches.values():
+                    patch.advance_day(solar_factor, dt_days)
 
     def to_dict(self) -> dict:
         flat_t = [v for row in self.temperature_c for v in row]

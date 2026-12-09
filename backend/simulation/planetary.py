@@ -130,6 +130,40 @@ class PlanetaryEnvironment:
         self.local_patches[patch_id] = patch
         return patch
 
+    def regional_metrics(self, latitude: float, longitude: float) -> dict:
+        """Measure temperature and moisture range in the focus cell's 3x3 neighborhood."""
+        row, col = self._nearest_cell(latitude, longitude)
+        rows = [max(0, row - 1), row, min(self.rows - 1, row + 1)]
+        cols = [(col - 1) % self.columns, col, (col + 1) % self.columns]
+        temps = [self.temperature_c[y][x] for y in rows for x in cols]
+        water = [self.moisture[y][x] for y in rows for x in cols]
+        return {
+            "temperature_gradient_c": max(temps) - min(temps),
+            "moisture_gradient": max(water) - min(water),
+            "regional_cell": {"row": row, "column": col},
+        }
+
+    def _couple_patch_to_region(self, patch: LocalPatch, dt_days: float,
+                                solar_factor: float) -> None:
+        """Exchange boundary conditions and a small weighted sub-grid feedback."""
+        row, col = self._nearest_cell(patch.center_latitude_deg, patch.center_longitude_deg)
+        parent_t = self.temperature_c[row][col]
+        parent_m = self.moisture[row][col]
+        size = len(patch.temperature_c)
+        boundary_strength = min(0.25, 0.08 * dt_days)
+        for y in range(size):
+            for x in range(size):
+                if y in (0, size - 1) or x in (0, size - 1):
+                    patch.temperature_c[y][x] += boundary_strength * (parent_t - patch.temperature_c[y][x])
+                    patch.moisture[y][x] += boundary_strength * (parent_m - patch.moisture[y][x])
+        patch.advance_day(solar_factor, dt_days, self.greenhouse_offset_c)
+        local_t = sum(map(sum, patch.temperature_c)) / (size * size)
+        local_m = sum(map(sum, patch.moisture)) / (size * size)
+        weight = 0.02
+        self.temperature_c[row][col] = (1.0 - weight) * self.temperature_c[row][col] + weight * local_t
+        self.moisture[row][col] = max(0.0, min(1.0,
+            (1.0 - weight) * self.moisture[row][col] + weight * local_m))
+
     def advance(self, seconds: float, stellar_flux_w_m2: float = 1361.0, *, advance_local: bool = True) -> None:
         if seconds < 0 or not math.isfinite(seconds):
             raise ValueError("seconds must be finite and non-negative")
@@ -164,7 +198,7 @@ class PlanetaryEnvironment:
             self.elapsed_days += dt_days
             if advance_local:
                 for patch in self.local_patches.values():
-                    patch.advance_day(solar_factor, dt_days, self.greenhouse_offset_c)
+                    self._couple_patch_to_region(patch, dt_days, solar_factor)
 
     def to_dict(self) -> dict:
         flat_t = [v for row in self.temperature_c for v in row]
@@ -182,7 +216,12 @@ class PlanetaryEnvironment:
                 "mean_moisture": sum(flat_m) / len(flat_m),
             },
             "local_patches": {key: patch.to_dict() for key, patch in self.local_patches.items()},
-            "model": "regional_energy_water_balance_v1",
+            "coupling": {
+                "regional_to_local": "weak boundary relaxation",
+                "local_to_regional": "2% weighted parent-cell feedback",
+                "strict_conservation": False,
+            },
+            "model": "regional_energy_water_balance_v2",
             "limitations": [
                 "simplified energy and moisture balance",
                 "no fluid-dynamical atmospheric circulation",

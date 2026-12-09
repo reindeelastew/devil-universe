@@ -33,7 +33,7 @@ class LocalPatch:
             moisture=[[moisture for _ in range(size)] for _ in range(size)],
         )
 
-    def advance_day(self, solar_factor: float) -> None:
+    def advance_day(self, solar_factor: float, dt_days: float = 1.0) -> None:
         size = len(self.temperature_c)
         old_t = self.temperature_c
         old_m = self.moisture
@@ -50,13 +50,13 @@ class LocalPatch:
                 ]
                 mean_neighbor = sum(neighbors) / 4.0
                 # Fast local thermal response plus weak spatial diffusion.
-                new_t[y][x] = old_t[y][x] + 0.035 * (target - old_t[y][x]) + 0.025 * (mean_neighbor - old_t[y][x])
-                evaporation = max(0.0, new_t[y][x] + 5.0) * 0.0008
-                condensation = max(0.0, old_m[y][x] + evaporation - 0.72) * 0.08
+                new_t[y][x] = old_t[y][x] + 0.035 * dt_days * (target - old_t[y][x]) + 0.025 * dt_days * (mean_neighbor - old_t[y][x])
+                evaporation = max(0.0, new_t[y][x] + 5.0) * 0.0008 * dt_days
+                condensation = max(0.0, old_m[y][x] + evaporation - 0.72) * 0.08 * dt_days
                 new_m[y][x] = max(0.0, min(1.0, old_m[y][x] + evaporation - condensation))
         self.temperature_c = new_t
         self.moisture = new_m
-        self.elapsed_days += 1.0
+        self.elapsed_days += dt_days
 
     def to_dict(self) -> dict:
         flat_t = [v for row in self.temperature_c for v in row]
@@ -163,7 +163,7 @@ class PlanetaryEnvironment:
             self.moisture = new_m
             self.elapsed_days += dt_days
             for patch in self.local_patches.values():
-                patch.advance_day(solar_factor)
+                patch.advance_day(solar_factor, dt_days)
 
     def to_dict(self) -> dict:
         flat_t = [v for row in self.temperature_c for v in row]

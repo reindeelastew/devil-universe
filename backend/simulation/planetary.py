@@ -92,6 +92,10 @@ class PlanetaryEnvironment:
     temperature_c: list[list[float]] = field(default_factory=list)
     moisture: list[list[float]] = field(default_factory=list)
     local_patches: dict[str, LocalPatch] = field(default_factory=dict)
+    coupling_diagnostics: dict = field(default_factory=lambda: {
+        "feedback_count": 0, "last_temperature_delta_c": 0.0,
+        "last_moisture_delta": 0.0, "cumulative_abs_temperature_delta_c": 0.0,
+    })
 
     def __post_init__(self):
         if not self.temperature_c:
@@ -131,17 +135,44 @@ class PlanetaryEnvironment:
         return patch
 
     def regional_metrics(self, latitude: float, longitude: float) -> dict:
-        """Measure temperature and moisture range in the focus cell's 3x3 neighborhood."""
+        """Measure local anomaly against neighboring cells, not broad latitude bands."""
         row, col = self._nearest_cell(latitude, longitude)
-        rows = [max(0, row - 1), row, min(self.rows - 1, row + 1)]
-        cols = [(col - 1) % self.columns, col, (col + 1) % self.columns]
-        temps = [self.temperature_c[y][x] for y in rows for x in cols]
-        water = [self.moisture[y][x] for y in rows for x in cols]
+        up, down = max(0, row - 1), min(self.rows - 1, row + 1)
+        left, right = (col - 1) % self.columns, (col + 1) % self.columns
+        center_t = self.temperature_c[row][col]
+        center_m = self.moisture[row][col]
+        neighbor_t = (self.temperature_c[up][col] + self.temperature_c[down][col]
+                      + self.temperature_c[row][left] + self.temperature_c[row][right]) / 4.0
+        neighbor_m = (self.moisture[up][col] + self.moisture[down][col]
+                      + self.moisture[row][left] + self.moisture[row][right]) / 4.0
         return {
-            "temperature_gradient_c": max(temps) - min(temps),
-            "moisture_gradient": max(water) - min(water),
+            "temperature_gradient_c": abs(center_t - neighbor_t),
+            "moisture_gradient": abs(center_m - neighbor_m),
             "regional_cell": {"row": row, "column": col},
+            "center_temperature_c": center_t,
+            "neighbor_mean_temperature_c": neighbor_t,
+            "center_moisture": center_m,
+            "neighbor_mean_moisture": neighbor_m,
         }
+
+    def scan_regional_anomalies(self) -> list[dict]:
+        """Return every cell's local anomaly, sorted from strongest to weakest."""
+        results = []
+        for row in range(self.rows):
+            latitude = -90.0 + (row + 0.5) * 180.0 / self.rows
+            for col in range(self.columns):
+                longitude = -180.0 + (col + 0.5) * 360.0 / self.columns
+                metrics = self.regional_metrics(latitude, longitude)
+                metrics.update({
+                    "latitude_deg": latitude,
+                    "longitude_deg": longitude,
+                    "score": max(
+                        metrics["temperature_gradient_c"] / 8.0,
+                        metrics["moisture_gradient"] / 0.25,
+                    ),
+                })
+                results.append(metrics)
+        return sorted(results, key=lambda item: item["score"], reverse=True)
 
     def _couple_patch_to_region(self, patch: LocalPatch, dt_days: float,
                                 solar_factor: float) -> None:
@@ -160,9 +191,18 @@ class PlanetaryEnvironment:
         local_t = sum(map(sum, patch.temperature_c)) / (size * size)
         local_m = sum(map(sum, patch.moisture)) / (size * size)
         weight = 0.02
-        self.temperature_c[row][col] = (1.0 - weight) * self.temperature_c[row][col] + weight * local_t
-        self.moisture[row][col] = max(0.0, min(1.0,
-            (1.0 - weight) * self.moisture[row][col] + weight * local_m))
+        before_t = self.temperature_c[row][col]
+        before_m = self.moisture[row][col]
+        after_t = (1.0 - weight) * before_t + weight * local_t
+        after_m = max(0.0, min(1.0, (1.0 - weight) * before_m + weight * local_m))
+        self.temperature_c[row][col] = after_t
+        self.moisture[row][col] = after_m
+        delta_t = after_t - before_t
+        delta_m = after_m - before_m
+        self.coupling_diagnostics["feedback_count"] += 1
+        self.coupling_diagnostics["last_temperature_delta_c"] = delta_t
+        self.coupling_diagnostics["last_moisture_delta"] = delta_m
+        self.coupling_diagnostics["cumulative_abs_temperature_delta_c"] += abs(delta_t)
 
     def advance(self, seconds: float, stellar_flux_w_m2: float = 1361.0, *, advance_local: bool = True) -> None:
         if seconds < 0 or not math.isfinite(seconds):
@@ -220,6 +260,7 @@ class PlanetaryEnvironment:
                 "regional_to_local": "weak boundary relaxation",
                 "local_to_regional": "2% weighted parent-cell feedback",
                 "strict_conservation": False,
+                "diagnostics": dict(self.coupling_diagnostics),
             },
             "model": "regional_energy_water_balance_v2",
             "limitations": [

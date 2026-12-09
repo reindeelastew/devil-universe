@@ -7,6 +7,7 @@ hazards; it does not yet create complete decay-product kinematics.
 from __future__ import annotations
 
 import random
+from math import exp
 from typing import Dict, List
 
 from .core import PhysicsState, Vector3

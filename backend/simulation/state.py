@@ -261,7 +261,7 @@ class UniverseState:
                 "created_patch_ids": created,
                 "top_anomalies": candidates[:5],
             }
-            if policy.active_patch_ids:
+            if active:
                 if record.level < ResolutionLevel.LOCAL:
                     self.resolution.set_level(
                         body_id, ResolutionLevel.LOCAL,
@@ -271,6 +271,10 @@ class UniverseState:
             elif record.level >= ResolutionLevel.LOCAL:
                 policy.calm_steps += 1
                 if policy.calm_steps >= policy.calm_steps_to_demote:
+                    for patch_id in list(env.local_patches):
+                        if patch_id.startswith("adaptive-r"):
+                            del env.local_patches[patch_id]
+                    policy.active_patch_ids = []
                     self.resolution.set_level(
                         body_id, ResolutionLevel.REGIONAL,
                         "automatic resolution: no local anomalies remain"

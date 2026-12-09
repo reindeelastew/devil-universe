@@ -110,3 +110,62 @@ def test_added_body_gets_default_macro_resolution():
         "Test moon", 1e-8, [1.01, 0, 0], [0, 6, 0], body_id="moon-1"
     )
     assert state.to_dict()["bodies"][-1]["resolution"]["level"] == "macro"
+
+
+
+def test_regional_resolution_creates_and_advances_planet_grid():
+    state = UniverseState()
+    result = state.set_resolution(
+        "planet-1", "regional", reason="inspect planetary climate"
+    )
+    assert result["level"] == "regional"
+    planet = next(b for b in state.to_dict()["bodies"] if b["id"] == "planet-1")
+    env = planet["planetary_environment"]
+    assert env["grid"] == {"rows": 12, "columns": 24}
+    before = env["temperature_c"][0][0]
+    state.advance(86_400.0)
+    after = next(b for b in state.to_dict()["bodies"] if b["id"] == "planet-1")["planetary_environment"]
+    assert after["elapsed_days"] == pytest.approx(1.0)
+    assert after["temperature_c"][0][0] != before
+
+
+def test_local_resolution_creates_nested_patch_and_advances_it():
+    state = UniverseState()
+    result = state.set_resolution(
+        "planet-1", "local", reason="inspect local weather",
+        latitude_deg=35.0, longitude_deg=135.0,
+    )
+    assert result["level"] == "local"
+    assert result["planetary_model"]["local_patches"]["default-local"]["grid_size"] == [8, 8]
+    state.advance(86_400.0)
+    body = next(b for b in state.to_dict()["bodies"] if b["id"] == "planet-1")
+    patch = body["planetary_environment"]["local_patches"]["default-local"]
+    assert patch["elapsed_days"] == pytest.approx(1.0)
+
+
+def test_local_patch_can_be_added_to_regional_planet():
+    state = UniverseState()
+    state.set_resolution("planet-1", "regional", reason="regional baseline")
+    patch = state.add_local_patch("planet-1", "storm-zone", 12.5, 42.0)
+    assert patch["patch_id"] == "storm-zone"
+    assert patch["center"]["latitude_deg"] == pytest.approx(12.5)
+    assert state.resolution.to_dict("planet-1")["level"] == "local"
+
+
+def test_stars_cannot_be_promoted_to_planetary_regional_model():
+    state = UniverseState()
+    with pytest.raises(ValueError):
+        state.set_resolution("star-1", "regional", reason="invalid target")
+    assert state.resolution.to_dict("star-1")["level"] == "macro"
+
+
+def test_subday_local_step_does_not_advance_a_full_day():
+    state = UniverseState()
+    state.set_resolution(
+        "planet-1", "local", reason="subday test",
+        latitude_deg=0, longitude_deg=0,
+    )
+    state.advance(3600.0)
+    body = next(b for b in state.to_dict()["bodies"] if b["id"] == "planet-1")
+    patch = body["planetary_environment"]["local_patches"]["default-local"]
+    assert patch["elapsed_days"] == pytest.approx(1.0 / 24.0)

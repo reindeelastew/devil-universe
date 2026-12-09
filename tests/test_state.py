@@ -100,7 +100,7 @@ def test_resolution_can_be_promoted_without_changing_gravity_state():
     )
     assert result["level"] == "regional"
     assert result["physics_backend"] == "regional_climate_grid"
-    assert result["physics_backend"] == "not_yet_implemented"
+    assert state.resolution.get("planet-1").level.name == "REGIONAL"
     assert state.resolution.to_dict("star-1")["level"] == "macro"
     assert state.total_energy() == energy_before
 

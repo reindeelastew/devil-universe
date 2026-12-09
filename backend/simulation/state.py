@@ -142,10 +142,11 @@ class UniverseState:
         body = next((item for item in self.bodies if item.id == body_id), None)
         if body is None:
             raise KeyError(f"unknown body: {body_id}")
+        requested_level = ResolutionLevel[level.upper()] if isinstance(level, str) and level.upper() in ResolutionLevel.__members__ else level
+        if int(requested_level) >= int(ResolutionLevel.REGIONAL) and body.kind not in {"planet", "moon", "dwarf_planet"}:
+            raise ValueError("regional/local planetary models require a planet or moon body")
         record = self.resolution.set_level(body_id, level, reason)
         if record.level >= ResolutionLevel.REGIONAL:
-            if body.kind not in {"planet", "moon", "dwarf_planet"}:
-                raise ValueError("regional/local planetary models require a planet or moon body")
             if body_id not in self.planetary:
                 self.planetary[body_id] = PlanetaryEnvironment(body_id=body_id)
         if record.level >= ResolutionLevel.LOCAL:
@@ -165,6 +166,9 @@ class UniverseState:
             raise ValueError("promote the planet to regional resolution first")
         patch = self.planetary[body_id].add_local_patch(
             patch_id, latitude_deg, longitude_deg
+        )
+        self.resolution.set_level(
+            body_id, ResolutionLevel.LOCAL, f"local patch enabled: {patch_id}"
         )
         return patch.to_dict()
 

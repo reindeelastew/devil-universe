@@ -185,7 +185,7 @@ class UniverseState:
         local_off_moisture_gradient: float = 0.12,
         calm_steps_to_demote: int = 5, max_local_patches: int = 4,
         max_micro_patches: int = 2, compute_budget_units: int = 1600,
-        micro_refine_score: float = 2.0, persistence_required: int = 1,
+        micro_refine_score: float = 2.0, persistence_required: int = 2,
         scan_all_cells: bool = True,
     ) -> dict:
         body = next((item for item in self.bodies if item.id == body_id), None)

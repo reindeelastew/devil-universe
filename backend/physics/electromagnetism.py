@@ -67,7 +67,8 @@ class ElectromagneticEngine:
                 if r2 == 0:
                     raise ValueError("coincident charges require nonzero softening")
                 scale = self.k * a.charge_c * b.charge_c / (r2 ** 1.5)
-                pair = (scale * dx, scale * dy, scale * dz)
+                # Force on a points away from b for like charges: use r_a - r_b.
+                pair = (-scale * dx, -scale * dy, -scale * dz)
                 for axis in range(3):
                     forces[aid][axis] += pair[axis]
                     forces[bid][axis] -= pair[axis]

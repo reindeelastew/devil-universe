@@ -99,6 +99,7 @@ def test_resolution_can_be_promoted_without_changing_gravity_state():
         "planet-1", "regional", reason="climate study"
     )
     assert result["level"] == "regional"
+    assert result["physics_backend"] == "regional_climate_grid"
     assert result["physics_backend"] == "not_yet_implemented"
     assert state.resolution.to_dict("star-1")["level"] == "macro"
     assert state.total_energy() == energy_before
@@ -136,6 +137,7 @@ def test_local_resolution_creates_nested_patch_and_advances_it():
         latitude_deg=35.0, longitude_deg=135.0,
     )
     assert result["level"] == "local"
+    assert result["physics_backend"] == "regional_climate_grid+local_patch"
     assert result["planetary_model"]["local_patches"]["default-local"]["grid_size"] == [8, 8]
     state.advance(86_400.0)
     body = next(b for b in state.to_dict()["bodies"] if b["id"] == "planet-1")

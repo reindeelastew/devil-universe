@@ -183,7 +183,8 @@ class UniverseState:
         local_off_temperature_gradient_c: float = 4.0,
         local_on_moisture_gradient: float = 0.25,
         local_off_moisture_gradient: float = 0.12,
-        calm_steps_to_demote: int = 5,
+        calm_steps_to_demote: int = 5, max_local_patches: int = 4,
+        scan_all_cells: bool = True,
     ) -> dict:
         body = next((item for item in self.bodies if item.id == body_id), None)
         if body is None:
@@ -198,6 +199,8 @@ class UniverseState:
             local_on_moisture_gradient=float(local_on_moisture_gradient),
             local_off_moisture_gradient=float(local_off_moisture_gradient),
             calm_steps_to_demote=int(calm_steps_to_demote),
+            max_local_patches=int(max_local_patches),
+            scan_all_cells=bool(scan_all_cells),
         )
         self.adaptive_policies[body_id] = policy
         if enabled and self.resolution.get(body_id).level < ResolutionLevel.REGIONAL:
@@ -220,31 +223,57 @@ class UniverseState:
                 self.set_resolution(body_id, ResolutionLevel.REGIONAL,
                                     reason="automatic resolution: regional focus active")
                 record = self.resolution.get(body_id)
-            metrics = self.planetary[body_id].regional_metrics(
-                policy.focus_latitude_deg, policy.focus_longitude_deg
-            )
-            policy.last_metrics = metrics
+            env = self.planetary[body_id]
             policy.evaluation_count += 1
-            hot = (metrics["temperature_gradient_c"] >= policy.local_on_temperature_gradient_c
-                   or metrics["moisture_gradient"] >= policy.local_on_moisture_gradient)
-            calm = (metrics["temperature_gradient_c"] <= policy.local_off_temperature_gradient_c
-                    and metrics["moisture_gradient"] <= policy.local_off_moisture_gradient)
-            if record.level < ResolutionLevel.LOCAL and hot:
-                env = self.planetary[body_id]
-                if "adaptive-focus" not in env.local_patches:
-                    env.add_local_patch("adaptive-focus", policy.focus_latitude_deg,
-                                        policy.focus_longitude_deg)
-                self.resolution.set_level(
-                    body_id, ResolutionLevel.LOCAL,
-                    "automatic resolution: regional gradients exceeded threshold"
+            if policy.scan_all_cells:
+                candidates = env.scan_regional_anomalies()
+            else:
+                candidates = [env.regional_metrics(
+                    policy.focus_latitude_deg, policy.focus_longitude_deg
+                )]
+                candidates[0].update({
+                    "latitude_deg": policy.focus_latitude_deg,
+                    "longitude_deg": policy.focus_longitude_deg,
+                })
+            active = []
+            created = []
+            for candidate in candidates:
+                hot = (
+                    candidate["temperature_gradient_c"] >= policy.local_on_temperature_gradient_c
+                    or candidate["moisture_gradient"] >= policy.local_on_moisture_gradient
                 )
+                if hot:
+                    active.append(candidate)
+            for index, candidate in enumerate(active[:policy.max_local_patches]):
+                patch_id = f"adaptive-r{candidate['regional_cell']['row']}-c{candidate['regional_cell']['column']}"
+                if patch_id not in env.local_patches:
+                    env.add_local_patch(
+                        patch_id, candidate["latitude_deg"], candidate["longitude_deg"]
+                    )
+                    created.append(patch_id)
+            policy.active_patch_ids = [
+                patch_id for patch_id in env.local_patches
+                if patch_id.startswith("adaptive-r")
+            ]
+            policy.last_metrics = {
+                "cells_scanned": env.rows * env.columns if policy.scan_all_cells else 1,
+                "candidate_count": len(active),
+                "created_patch_ids": created,
+                "top_anomalies": candidates[:5],
+            }
+            if policy.active_patch_ids:
+                if record.level < ResolutionLevel.LOCAL:
+                    self.resolution.set_level(
+                        body_id, ResolutionLevel.LOCAL,
+                        "automatic resolution: whole-planet local anomalies detected"
+                    )
                 policy.calm_steps = 0
             elif record.level >= ResolutionLevel.LOCAL:
-                policy.calm_steps = policy.calm_steps + 1 if calm else 0
+                policy.calm_steps += 1
                 if policy.calm_steps >= policy.calm_steps_to_demote:
                     self.resolution.set_level(
                         body_id, ResolutionLevel.REGIONAL,
-                        "automatic resolution: local gradients remained calm"
+                        "automatic resolution: no local anomalies remain"
                     )
                     policy.calm_steps = 0
 

@@ -219,3 +219,46 @@ def test_adaptive_resolution_demotes_after_calm_steps():
     state.advance(3600.0)
     state.advance(3600.0)
     assert state.resolution.to_dict("planet-1")["level"] == "regional"
+
+
+def test_whole_planet_scan_ignores_smooth_latitude_gradient():
+    from backend.simulation.planetary import PlanetaryEnvironment
+    env = PlanetaryEnvironment(body_id="test")
+    anomalies = env.scan_regional_anomalies()
+    assert len(anomalies) == env.rows * env.columns
+    assert max(item["temperature_gradient_c"] for item in anomalies) < 1e-8
+
+
+def test_whole_planet_adaptive_scan_creates_patch_at_anomaly():
+    state = UniverseState()
+    state.enable_adaptive_resolution(
+        "planet-1", local_on_temperature_gradient_c=5.0,
+        local_off_temperature_gradient_c=2.0,
+        local_on_moisture_gradient=0.9, local_off_moisture_gradient=0.8,
+        max_local_patches=2,
+    )
+    env = state.planetary["planet-1"]
+    env.temperature_c[5][7] += 30.0
+    state.advance(3600.0)
+    policy = state.adaptive_policies["planet-1"]
+    assert policy.last_metrics["cells_scanned"] == 12 * 24
+    assert policy.active_patch_ids
+    patch = env.local_patches[policy.active_patch_ids[0]]
+    assert patch.center_latitude_deg != 0.0 or patch.center_longitude_deg != 0.0
+
+
+def test_coupling_diagnostics_quantify_parent_cell_feedback():
+    state = UniverseState()
+    state.set_resolution("planet-1", "local", reason="coupling diagnostics",
+                         latitude_deg=0.0, longitude_deg=0.0)
+    env = state.planetary["planet-1"]
+    patch = env.local_patches["default-local"]
+    patch.temperature_c = [[80.0] * 8 for _ in range(8)]
+    row, col = env._nearest_cell(0.0, 0.0)
+    before = env.temperature_c[row][col]
+    state.advance(86_400.0)
+    diagnostics = env.to_dict()["coupling"]["diagnostics"]
+    assert diagnostics["feedback_count"] >= 1
+    assert diagnostics["last_temperature_delta_c"] != 0.0
+    assert diagnostics["cumulative_abs_temperature_delta_c"] > 0.0
+    assert env.temperature_c[row][col] != pytest.approx(before)
